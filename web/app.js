@@ -666,8 +666,10 @@ async function couplePage(qs) {
   let res = '';
   if (p.get('run') && consented('couple')) {
     try {
-      const [c, st] = await Promise.all([api(`/couple?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}`), api('/ai/status').catch(() => null)]);
+      const [c, st, sim] = await Promise.all([api(`/couple?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}`),
+        api('/ai/status').catch(() => null), api('/couple/simulator').catch(() => null)]);
       state.aiStatus = st || state.aiStatus;
+      state.sim = sim;
       res = renderCouple(c);
     } catch (e) { res = `<div class="callout bad">${esc(e.message)}</div>`; }
   }
@@ -705,6 +707,7 @@ function renderCouple(c) {
     <h2>Single-gene conditions</h2>${cond}
     ${lin.maternal || lin.paternal ? `<h2>Lineages</h2><div class="card">${lin.maternal ? `<p>Every child inherits the mother's mitochondrial lineage: <b>${esc(lin.maternal)}</b>.</p>` : ''}${lin.paternal ? `<p>Sons inherit the father's Y-chromosome lineage: <b>${esc(lin.paternal)}</b>.</p>` : ''}</div>` : ''}
     ${traits ? `<h2>Traits a child might have</h2><p class="muted">Mendelian chances for one child, from every combination of the variants the two parents can pass on.</p><div class="grid">${traits}</div>` : ''}
+    ${simBox(c)}
     ${scores ? `<h2>Polygenic tendencies</h2><p class="muted">These spreads describe all the children these two people could have and cannot predict any one child. They must not be used to choose between embryos: ACMG (2024) and ESHG (2022) advise against polygenic embryo screening.</p>${scores}` : ''}${val}
     ${limitations(c)}`;
 }
@@ -964,6 +967,95 @@ async function planRun(question) {
   };
   $('#plan-q').value = '';
   await streamAnswer('plan', { ...newTurn(question, who), key }, body);
+}
+
+// ------------------------------------------------------------------ couple planner: the child simulator (off by default)
+// Two in-force US patents claim generating "virtual progeny" (docs/RESEARCH.md §5.8), so the simulator stays off until
+// the viewer has read this notice and turned it on. The planner's numbers never come from it.
+const SIM_NOTICE = `<div class="card consent"><h3 tabindex="-1">Turn on the child simulator?</h3>
+  <p>The simulator makes up a few example children of these two people. For each one it picks a random half of each parent’s DNA, cut at random crossover points as in real eggs and sperm, and shows the traits that child’s DNA would give.</p>
+  <p><b>Two US patents.</b> US 11,545,235 and US 10,658,068, owned by Ancestry.com DNA LLC, are in force and claim generating “virtual progeny” (simulated children) from two parents’ genomes. Mendel cannot tell you whether running a simulator like this one on your own computer falls under them.</p>
+  <p><b>Your decision.</b> Turning the simulator on is your own decision, and this notice is not legal advice. If it matters to you, ask a patent lawyer first.</p>
+  <p><b>Nothing is lost by leaving it off.</b> The planner’s exact mode already gives the same probabilities for everything it shows. The simulator only adds examples, and they are not predictions.</p>
+  <div class="row"><button class="btn" data-sim="on">I understand — turn it on</button><button class="btn ghost" data-sim="cancel">Cancel</button></div></div>`;
+let simSeed = 1, simSeq = 0;
+
+function simBox(c) {
+  if (!state.sim) return '';
+  state.simFor = c.partners;
+  if (state.sim.on) after(() => loadExamples(1));
+  return `<div id="sim">${simHtml(state.sim.on ? 'on' : 'off')}</div>`;
+}
+
+function simHtml(view) {
+  const [f, m] = state.simFor;
+  if (view === 'notice') return SIM_NOTICE;
+  if (view === 'off') return `<p class="muted small"><b>Child simulator:</b> off. It can show a few simulated example children of these two people. <a href="#" data-sim="notice">Turn it on…</a></p>`;
+  const key = (fill, text) => `<span><i style="background:${fill}"></i>${esc(text)}</span>`;
+  return `<h2 tabindex="-1">Simulated example children ${badge('examples, not predictions', 'warn')}</h2>
+    <p class="muted">Children these two people could have, made up by the simulator. Each received a random half of each parent’s DNA: the chromosomes show which of each parent’s two copies every stretch came from (a change of shade is a crossover), and the list shows the traits that child’s DNA would give. A real child would be another, different draw. The chances above are exact and do not depend on these examples.</p>
+    <div class="legend">${key(SHADES.father[0], `${f.name}’s first copy`)}${key(SHADES.father[1], `${f.name}’s second copy`)}${key(SHADES.mother[0], `${m.name}’s first copy`)}${key(SHADES.mother[1], `${m.name}’s second copy`)}${key('var(--faint)', 'Y chromosome (sons)')}</div>
+    <div class="grid sim-kids" id="sim-kids"></div>
+    <div class="row"><button class="btn ghost" data-sim="more">Show other examples</button></div>
+    <p class="footnote">${state.sim.forced ? 'The simulator is on because Mendel was started with MENDEL_SIMULATE=1.' : '<a href="#" data-sim="off">Turn the child simulator off</a>'}</p>`;
+}
+
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-sim]'), box = $('#sim');
+  if (!b || !box) return;
+  e.preventDefault();
+  const v = b.dataset.sim;
+  if (v === 'more') return loadExamples(simSeed + 1);
+  if (v === 'notice' || v === 'cancel') {
+    box.innerHTML = simHtml(v === 'notice' ? 'notice' : 'off');
+    return box.querySelector(v === 'notice' ? 'h3' : 'a').focus();
+  }
+  try { state.sim = await api('/couple/simulator', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on: v === 'on' }) }); }
+  catch (err) { return toast(err.message); }
+  box.innerHTML = simHtml(state.sim.on ? 'on' : 'off');
+  box.querySelector(state.sim.on ? 'h2' : 'a').focus();
+  if (state.sim.on) loadExamples(1);
+  toast(`Child simulator ${state.sim.on ? 'on' : 'off'}`);
+});
+
+async function loadExamples(seed) {
+  const list = $('#sim-kids'), [f, m] = state.simFor, my = ++simSeq;
+  if (!list) return;
+  simSeed = seed;
+  list.innerHTML = '<p class="muted"><span class="spin"></span> Simulating example children…</p>';
+  let r;
+  try { r = await api(`/couple/examples?a=${encodeURIComponent(f.id)}&b=${encodeURIComponent(m.id)}&seed=${seed}`); }
+  catch (err) { r = { error: err.message }; }
+  if (my !== simSeq) return;  // a newer draw (or another couple) took over
+  list.innerHTML = r.error ? `<p class="muted">${esc(r.error)}</p>` : r.children.map(exampleCard).join('');
+}
+
+function exampleCard(k, i) {
+  const [f, m] = state.simFor, son = k.sex === 'male';
+  const crossovers = side => k.chromosomes.reduce((n, c) => n + Math.max(0, (c[side] || []).length - 1), 0);
+  const value = t => t.value || (t.probabilities ? Object.entries(t.probabilities).sort((x, y) => y[1] - x[1]).map(([v, p]) => `${v} (${pct(p)})`).join(' or ') : 'not determined');
+  return `<div class="card"><h3>Example ${i + 1}: a simulated ${son ? 'son' : 'daughter'}</h3>
+    ${karyotype(k, i)}
+    <p class="muted small">${crossovers('father')} crossovers in the sperm from ${esc(f.name)}, ${crossovers('mother')} in the egg from ${esc(m.name)}.</p>
+    <dl class="kv">${k.traits.map(t => `<dt>${esc(t.label.replace(/\s*\([^)]*\)$/, ''))}</dt><dd>${esc(value(t))}</dd>`).join('')}</dl></div>`;
+}
+
+// one simulated child's chromosomes side by side: the copy from the father (left) and the one from the mother (right),
+// each stretch shaded by which of that parent's own two copies it came from (a light tint reads in both themes)
+const SHADES = { father: ['var(--c3)', 'color-mix(in srgb, var(--c3) 35%, #fff)'], mother: ['var(--c2)', 'color-mix(in srgb, var(--c2) 35%, #fff)'] };
+function karyotype(k, i) {
+  const [f, m] = state.simFor, H = 110, col = 16, y = bp => 4 + bp / 249e6 * H, mb = bp => (bp / 1e6).toFixed(1);
+  let svg = '';
+  k.chromosomes.forEach((c, j) => {
+    const x = 4 + j * col;
+    for (const [st, side, dx, p] of [[c.father, 'father', 0, f], [c.mother, 'mother', 6, m]]) {
+      if (!st) { svg += `<rect x="${x + dx}" y="4" width="5" height="${(y(57.2e6) - 4).toFixed(1)}" fill="var(--faint)"><title>Y chromosome from ${esc(f.name)}</title></rect>`; continue; }
+      for (const [a, b, copy] of st) svg += `<rect x="${x + dx}" y="${y(a).toFixed(1)}" width="5" height="${(y(b) - y(a)).toFixed(1)}" style="fill:${SHADES[side][copy]}"><title>Chromosome ${c.chrom}, ${mb(a)}–${mb(b)} Mb: ${esc(p.name)}’s ${copy ? 'second' : 'first'} copy</title></rect>`;
+      svg += `<rect x="${x + dx}" y="4" width="5" height="${(y(c.length) - 4).toFixed(1)}" fill="none" stroke="${SHADES[side][0]}" stroke-width=".6"/>`;
+    }
+    svg += `<text x="${x + 5.5}" y="${H + 18}" text-anchor="middle">${c.chrom === 'X' && !c.father ? 'XY' : c.chrom}</text>`;
+  });
+  return `<div class="svgwrap"><svg viewBox="0 0 ${8 + k.chromosomes.length * col} ${H + 24}" width="100%" role="img" aria-label="Simulated example ${i + 1}: which of each parent’s two copies every stretch of its chromosomes came from">${svg}</svg></div>`;
 }
 
 function validationCard(v) {

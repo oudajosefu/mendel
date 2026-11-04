@@ -176,11 +176,15 @@ scores, a tendency can be shown for any GWAS Catalog trait or condition: Mendel 
 with the most usable associations (independent lead variants weighted by their reported effects, compared with the
 allele frequencies that study reported), so it is clearly labelled as less validated than a curated score.
 Intelligence, cognitive ability, educational attainment and income are not offered. A Monte Carlo
-meiosis simulator also exists in `mendel/couple.py`, but it is **off by default** (`MENDEL_SIMULATE=1` enables it):
-two in-force US patents owned by Ancestry.com DNA LLC claim generating "virtual progeny" from two parents'
-genomes (US 11,545,235 and US 10,658,068; see `docs/RESEARCH.md` §5.8). This is not legal advice — get a
-freedom-to-operate opinion before enabling or distributing the simulator. The exact mode gives the same answers
-for everything the planner shows.
+meiosis simulator in `mendel/couple.py` can also show a few **simulated example children** (each one's traits and
+which of each parent's two copies every stretch of its chromosomes came from), labelled as examples, not
+predictions. It is **off by default**: two in-force US patents owned by Ancestry.com DNA LLC claim generating
+"virtual progeny" from two parents' genomes (US 11,545,235 and US 10,658,068; see `docs/RESEARCH.md` §5.8). To turn
+it on, choose **Turn it on…** under the planner's traits and confirm the notice (the choice is saved in
+`data/settings.json` and needs no restart), or start Mendel with `MENDEL_SIMULATE=1`. Enabling it is your own
+decision and this is not legal advice — get a freedom-to-operate opinion before enabling or distributing the
+simulator. The exact mode gives the same answers for everything the planner shows: its numbers, and Ask AI's couple
+tools, never come from the simulator.
 
 ## Limitations
 

@@ -204,3 +204,7 @@ body.advanced span.adv { display: inline; }
   details > * { display: block !important; }
   .scroll { max-height: none; overflow: visible; }
 }
+/* couple planner: simulated example children (only while the simulator is on) */
+.sim-kids { grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr)); margin-bottom: 4px; }
+.sim-kids svg { max-width: 460px; display: block; }
+.sim-kids .kv { font-size: 13.5px; }

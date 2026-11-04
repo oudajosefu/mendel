@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DATA = Path(os.environ.get('MENDEL_DATA', ROOT / 'data'))
 RES = Path(os.environ.get('MENDEL_RESOURCES', ROOT / 'resources'))
 GENOMES = DATA / 'genomes'
+SETTINGS = DATA / 'settings.json'  # the app's own settings; Ask AI keeps its keys apart, in data/ai/settings.json
 REF = RES / 'ref' / 'GRCh38.fa.gz'
 GFF = RES / 'ensembl' / 'Homo_sapiens.GRCh38.116.gff3.gz'
 KB = RES / 'kb.sqlite'
@@ -30,6 +31,23 @@ PAR = {'X': [(10001, 2781479), (155701383, 156030895)],
 
 def in_par(chrom, pos):
     return any(a <= pos <= b for a, b in PAR.get(chrom, ()))
+
+
+def settings():
+    """The app's local settings ({} until one is saved)."""
+    try:
+        s = json.loads(SETTINGS.read_text())
+    except (OSError, ValueError):
+        return {}
+    return s if isinstance(s, dict) else {}
+
+
+def save_setting(key, value):
+    s = settings() | {key: value}
+    SETTINGS.parent.mkdir(parents=True, exist_ok=True)
+    tmp = SETTINGS.with_suffix('.tmp')
+    tmp.write_text(json.dumps(s, indent=1))
+    tmp.replace(SETTINGS)
 
 
 def run(cmd, stdin=None, capture=True):

@@ -43,7 +43,7 @@ mendel/
   prs.py         PGS Catalog scores, gnomAD-calibrated             (kb: prs_scores, prs_sites)
   roh.py         runs of homozygosity, F_ROH (bcftools roh)        (resources/roh/panel.tsv.gz)
   family.py      kinship (KING-robust), trios, Mendel errors, sibling inheritance map (HMM)
-  couple.py      exact Mendelian couple risks + meiosis simulator + validation against real children
+  couple.py      exact Mendelian couple risks + meiosis simulator (off by default) + validation against real children
   explorer.py    search + gene/condition/region views              (kb: explorer_*)
   ai.py          Ask AI: tools, consent enforcement, prompts, budgets, routes (provider-neutral)
   ai_claude.py   Ask AI provider: Claude via the anthropic SDK (web search/fetch, effort, fallbacks)
@@ -51,7 +51,8 @@ mendel/
   server.py      ThreadingHTTPServer on 127.0.0.1, JSON API, static files, uploads
   api.py         feature routes (imports modules lazily)
 web/             index.html, app.js, style.css (no framework, no build step)
-data/            personal: genomes/<id>/{meta.json,input.vcf.gz,variants.vcf.gz,sv.vcf.gz,cnv.vcf.gz,results/*.json}
+data/            personal: genomes/<id>/{meta.json,input.vcf.gz,variants.vcf.gz,sv.vcf.gz,cnv.vcf.gz,results/*.json},
+                 settings.json (the app's settings, core.settings(); Ask AI's keys stay in ai/settings.json)
 resources/       downloaded: ref/GRCh38.fa.gz, ensembl/*.gff3.gz, clinvar/, kb.sqlite, tools/
 ```
 
@@ -123,6 +124,9 @@ Module-specific `items` are documented at the top of each module file.
   Ask AI lock the same traits and sites.
 * `couple.phase(g, sites)` phases a person by transmission when both parents are imported;
   `couple.trusted(site, call)` is the genotype-trust rule (PASS, depth ≥ 8, no indel in a GIAB repeat).
+* The simulator (`couple.simulate`, `couple.examples`) runs only while `couple.simulator()` is true: the user turned it
+  on in the planner after a patent notice (`data/settings.json`) or Mendel started with `MENDEL_SIMULATE=1`
+  (`docs/RESEARCH.md` §5.8). It only adds simulated example children; `/couple` and Ask AI's couple tools stay exact.
 
 ## API (all JSON, under `/api`)
 
@@ -134,9 +138,11 @@ Module-specific `items` are documented at the top of each module file.
 | POST | `/upload?name=&filename=` | raw-body VCF upload (streamed), then import + analyse in background |
 | POST | `/import` `{path, name}` | read-only import from a local folder/file path |
 | GET | `/family` | relatedness, trios, sibling inheritance maps |
-| GET | `/couple?a=&b=` | offspring simulation for two genomes |
+| GET | `/couple?a=&b=` | exact chances for two genomes' possible children |
 | GET | `/couple/tendency?a=&b=&trait=&unlocked=` | one polygenic tendency (curated `PGS…` id or GWAS trait/condition id) among the couple's possible children; `unlocked` = `health,apoe` opened for the couple |
 | GET | `/couple/traits?q=` | traits a tendency can be shown for (curated scores, GWAS traits and conditions, a gene's traits), with the opt-in each needs |
+| GET/POST | `/couple/simulator` `{on}` | whether the simulator is on (`forced` by `MENDEL_SIMULATE=1`) / turn it on or off |
+| GET | `/couple/examples?a=&b=&seed=` | simulated example children (sex, traits, inherited stretches per chromosome); 404 while the simulator is off |
 | GET | `/search?q=` | conditions, genes, traits, rsIDs |
 | GET | `/gene/<symbol>?genome=` | gene card + the person's variants + known ClinVar variants + coverage |
 | GET | `/condition/<id>?genome=` | condition card + linked genes + the person's relevant variants |
