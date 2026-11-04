@@ -1,0 +1,42 @@
+name: Feature request
+description: Suggest a new analysis, view or improvement.
+labels: [enhancement, needs-triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Ideas are welcome. Bigger ones are easier to discuss first in
+        [Discussions](https://github.com/oudajosefu/mendel/discussions). Please keep personal genome data out of the request.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you want to do or understand that Mendel does not support yet.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Your proposal
+      description: How it could work, from the user's point of view.
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence and data sources
+      description: >-
+        For anything that reports on genomes: the guideline, database or papers behind it, and the data's licence.
+        Mendel only reports what the evidence supports, with its limitations.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you considered
+  - type: dropdown
+    id: privacy
+    attributes:
+      label: Privacy impact
+      options:
+        - None, everything stays on the computer
+        - It would send data off the computer (please explain what and where)
+        - Not sure
+    validations:
+      required: true

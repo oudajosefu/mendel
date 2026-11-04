@@ -1,0 +1,210 @@
+# Mendel architecture
+
+Mendel is a local-first web app. A Python process (standard library only, plus the `bcftools`/`htslib`/
+`samtools` command-line tools) imports a person's sequencing files, runs analyses, and serves a single-page UI
+on `127.0.0.1`. Genomes never leave the machine; the optional Ask AI sends only what an AI looks up, to a provider
+the user chose. No Java, no third-party Python packages: published
+algorithms (PharmCAT's named-allele matcher, HaploGrep's Kulczynski classifier, supervised admixture, a
+meiosis simulator) are re-implemented natively against their open data.
+
+## Principles
+
+1. **Local-first and private.** No telemetry. No API call carries a genotype, except Ask AI, which the user
+   sets up with their own provider and which sends only what its tools return, for the people and sections the
+   user allowed. Reference data is downloaded as whole generic files (identical for every user). Literature links
+   are plain hyperlinks the user chooses to open.
+2. **Sources are read-only.** Imports copy the small VCFs into `data/genomes/<id>/` and never write
+   next to the originals (no index files, no temp files). FASTQs are only streamed.
+3. **Honest evidence.** Every reported result carries an evidence grade and its limitations.
+   "Not found" is only said where the region was actually covered; otherwise "not assessed".
+4. **Layered disclosure.** Simple view first, details on demand, an Advanced view for professionals.
+   Sensitive categories (APOE, hereditary cancer, adult-onset neurological, polygenic scores,
+   unexpected family relationships) are opt-in.
+5. **Few dependencies.** Python standard library + bcftools/samtools/htslib (Claude in Ask AI also needs the
+   official `anthropic` SDK; other AI providers use the standard library). Third-party engines that would
+   need raw reads (T1K for HLA, a CYP2D6 copy-number caller, ExpansionHunter) are documented as optional
+   future add-ons; their results are reported as "not assessed" today.
+
+## Layout
+
+```
+mendel/
+  core.py        paths, run()/lines(), Genome registry, Genome.genotypes() lookup
+  ingest.py      import: sniff files, copy, normalise (bcftools norm), csq, ClinVar, sex, QC
+  kb.py          setup(): reference FASTA, Ensembl GFF3, ClinVar, kb.sqlite (+ module kb_step()s)
+  analyze.py     runs per-genome modules (run(g)) and family modules (run_family(gs))
+  variants.py    shared: annotated-variant query, MANE consequence, ClinVar gating, quality flags, CDS coverage
+  health.py      ACMG SF v3.3 findings + opt-in risk alleles        (kb: health_sf; data/acmg_sf.json, risk_alleles.json)
+  carrier.py     ACMG 2021 Tier-3 + Levantine carrier screen       (kb: carrier_genes, carrier_guardrails)
+  pgx.py         native PharmCAT-compatible star-allele caller     (kb: pgx_sites; resources/pgx/*.json)
+  traits.py      evidence-graded traits, ABO, RhD                  (kb: traits_catalog, traits_variants)
+  haplogroups.py mtDNA (PhyloTree 17) + Y (YFull/YBrowse)          (kb: haplogroups_*)
+  ancestry.py    regional-cluster supervised admixture (AADR HO)   (resources/ancestry/)
+  prs.py         PGS Catalog scores, gnomAD-calibrated             (kb: prs_scores, prs_sites)
+  roh.py         runs of homozygosity, F_ROH (bcftools roh)        (resources/roh/panel.tsv.gz)
+  family.py      kinship (KING-robust), trios, Mendel errors, sibling inheritance map (HMM)
+  couple.py      exact Mendelian couple risks + meiosis simulator + validation against real children
+  explorer.py    search + gene/condition/region views              (kb: explorer_*)
+  ai.py          Ask AI: tools, consent enforcement, prompts, budgets, routes (provider-neutral)
+  ai_claude.py   Ask AI provider: Claude via the anthropic SDK (web search/fetch, effort, fallbacks)
+  ai_openai.py   Ask AI provider: any OpenAI-compatible chat API, standard library only
+  server.py      ThreadingHTTPServer on 127.0.0.1, JSON API, static files, uploads
+  api.py         feature routes (imports modules lazily)
+web/             index.html, app.js, style.css (no framework, no build step)
+data/            personal: genomes/<id>/{meta.json,input.vcf.gz,variants.vcf.gz,sv.vcf.gz,cnv.vcf.gz,results/*.json}
+resources/       downloaded: ref/GRCh38.fa.gz, ensembl/*.gff3.gz, clinvar/, kb.sqlite, tools/
+```
+
+## Core contracts
+
+* `core.Genome(gid)`: `.name`, `.sex` (`'male'|'female'|None`), `.gvcf` (original calls incl. reference
+  blocks), `.variants` (alt-only, normalised, biallelic, annotated with `INFO/BCSQ` from
+  `bcftools csq --local-csq` and ClinVar `INFO/CLNSIG, CLNREVSTAT, CLNDN, CLNSIGCONF, CLNVID, GENEINFO,
+  CLNVC`), `.sv`, `.cnv`, `.result(key)`, `.save_result(key, obj)`, `.ploidy(chrom,pos)`.
+* `Genome.genotypes(sites, min_dp=0)` — sites are `(chrom, pos, ref, alt)` (GRCh38, Ensembl names,
+  normalised). Returns `{site: {'dosage': 0..ploidy|None, 'ploidy', 'state': 'alt'|'ref'|'other'|'nocall',
+  'dp', 'gq', 'filter', 'gt'}}`. `ref` comes from a covering gVCF reference block. Male non-PAR X/Y are
+  haploid regardless of how the file coded them.
+* `kb.connect()` → sqlite3 connection (Row factory) to `resources/kb.sqlite`. Base tables:
+  `genes(id, symbol, name, chrom, start, end, strand, biotype, hgnc, mane)` and
+  `clinvar(vid, chrom, pos, ref, alt, gene, sig, stars, conditions, type)` (non-benign, non-VUS records).
+  Modules add their own tables via `kb_step(db)`.
+* `kb.stars(revstat)` → ClinVar review stars (0–4). `kb.fetch(url, dest)` → cached, atomic download.
+* `core.difficult(chrom, pos, end=None)` → GIAB v3.6 tags overlapping a position: `'lowmap_segdup'`
+  (paralogs / low mappability), `'repeat'` (tandem repeats, homopolymers), `'difficult'` (any difficult
+  stratum). Use it to lower confidence of calls and to mark genes as only partially assessable.
+* `core.refseq(chrom, start, end)` → reference bases (validate curated definitions: REF must match).
+* `core.block_depth(path)` → the bcftools query snippet for gVCF block depth (providers differ:
+  `INFO/MinDP` in older Sequencing.com files, `FORMAT/MIN_DP` + `FAIL` filter + `./.` blocks in newer ones).
+
+* `variants.query(g, regions=None, include=None, pad=0)` → list of variant dicts in the shared shape
+  below (MANE consequence picked from `INFO/BCSQ`, ClinVar block with stars/plp/conflicting flags,
+  quality `flags` + `confidence` high|medium|low incl. GIAB tags). `variants.tier(v)` → `'finding'`
+  (ClinVar P/LP, ≥2 stars, no conflict) | `'possible'` (1 star) | `None`.
+  `variants.cds_coverage(g, symbols)` → per gene `{cds_bp, certified_fraction, paralog_fraction}`
+  (MANE CDS ±2 bp; certified = PASS variant or reference block with depth ≥ 8).
+  `variants.gene_rows(symbols)` → kb `genes` rows (protein-coding) by symbol; `variants.LOF` consequence names.
+
+## Result envelope
+
+Every per-genome module returns a JSON-serialisable dict saved to `results/<module>.json`:
+
+```json
+{
+  "summary": "one or two plain-language sentences",
+  "items":   [ ... module-specific findings ... ],
+  "limitations": ["what this analysis cannot see", "..."],
+  "sources": [{"name": "ClinVar", "version": "2026-11-02", "url": "https://..."}],
+  "_meta": {"seconds": 12.3, "at": "..."}            // added by analyze.py
+}
+```
+
+Every finding that refers to a variant uses the shared variant shape:
+
+```json
+{"chrom": "7", "pos": 117559590, "ref": "ATCT", "alt": "A", "rsid": "rs113993960",
+ "gene": "CFTR", "hgvs_c": "c.1521_1523del", "hgvs_p": "p.Phe508del", "consequence": "inframe_deletion",
+ "zygosity": "het|hom|hemi", "dp": 34, "gq": 99, "filter": "PASS",
+ "clinvar": {"vid": 7105, "sig": "Pathogenic", "stars": 3, "conditions": "Cystic fibrosis"},
+ "confidence": "high|medium|low", "flags": ["indel in homopolymer", "low depth"]}
+```
+
+Module-specific `items` are documented at the top of each module file.
+
+## Couple simulator interfaces
+
+* `traits.SITES` + `traits.predict(dosages, sex)` (pure, fast) and `traits.phase_hint(phases)` (keeps known
+  haplotypes such as ABO/TAS2R38 intact for unphased parents).
+* `prs.load(id)`, `prs.score_dosages(id, dosages, ploidy)`, `prs.reference(id, sites, ploidy, group)`,
+  `prs.zscore(id, dosages, ploidy, group)`.
+* `couple.partners(a, b)` → `(father, mother, kinship)` or ValueError; `couple.tendency(father, mother, id, gates)` → one
+  trait's spread among possible children (see the module docstring; `{id, trait, locked}` when it needs a locked section),
+  `couple.traits_search(q)`. GWAS tendencies reuse `ai.trait_scope()` and `ai._open_sites()`, so the couple planner and
+  Ask AI lock the same traits and sites.
+* `couple.phase(g, sites)` phases a person by transmission when both parents are imported;
+  `couple.trusted(site, call)` is the genotype-trust rule (PASS, depth ≥ 8, no indel in a GIAB repeat).
+
+## API (all JSON, under `/api`)
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/genomes` | list genomes with status, sex, QC |
+| GET/DELETE | `/genomes/<id>` | metadata / delete everything for that person |
+| GET | `/genomes/<id>/results/<module>` | cached module result |
+| POST | `/upload?name=&filename=` | raw-body VCF upload (streamed), then import + analyse in background |
+| POST | `/import` `{path, name}` | read-only import from a local folder/file path |
+| GET | `/family` | relatedness, trios, sibling inheritance maps |
+| GET | `/couple?a=&b=` | offspring simulation for two genomes |
+| GET | `/couple/tendency?a=&b=&trait=&unlocked=` | one polygenic tendency (curated `PGS…` id or GWAS trait/condition id) among the couple's possible children; `unlocked` = `health,apoe` opened for the couple |
+| GET | `/couple/traits?q=` | traits a tendency can be shown for (curated scores, GWAS traits and conditions, a gene's traits), with the opt-in each needs |
+| GET | `/search?q=` | conditions, genes, traits, rsIDs |
+| GET | `/gene/<symbol>?genome=` | gene card + the person's variants + known ClinVar variants + coverage |
+| GET | `/condition/<id>?genome=` | condition card + linked genes + the person's relevant variants |
+| GET | `/region?genome=&chrom=&start=&end=` | variants in a window |
+| GET | `/ai/status` | AI providers, readiness, models (never keys), depths |
+| POST/DELETE | `/ai/settings` | save a provider's key/address/models (checked with the provider) / forget them |
+| POST | `/ai/models` `{provider, base_url}` | model ids an OpenAI-compatible endpoint offers |
+| POST | `/ai/ask` | `{question, people: {id: [consents]}, family, couple, couple_gates, provider, model, depth, history, planner, shown}` → NDJSON stream |
+
+POST/DELETE require the header `X-Mendel: 1` (CSRF guard); the server rejects foreign `Host` headers
+(DNS-rebinding guard) and listens on 127.0.0.1 only.
+
+## Ask AI
+
+`ai.py` is provider-neutral: request validation (`Job`, `Scope`), the system prompt, depth presets (`DEPTHS`: tool and
+search budgets, effort, a cost cap, and for Expert a review turn), the tools and the routes. A provider module
+(`PROVIDERS`) exposes `ID`, `LABEL`, `status(cfg)`, `configure(cfg, body) -> (cfg, note)`, `reason(error)` and
+`run(job, emit)`; `run` owns its agent loop because message formats differ, and calls `job.toolbox.call(name, args)` for
+every tool call. Adding a provider means adding one module and one entry in `PROVIDERS`.
+
+Tools (`TOOLS`, JSON-schema specs converted by each provider): `get_results` (a person's module result, compacted, with an
+optional `focus`), `search_knowledge`, `gene_details`, `condition_details`, `scan_trait` (all GWAS Catalog sites of a
+trait with the person's genotypes), `lookup_genotypes` (rsID or GRCh38 position), `find_variants` (bcftools filters over
+the whole genome, genes or a region), `family_relationships`, `couple_report`, `child_genotype_odds` (exact child
+genotype distributions by sex, nearby sites as phased haplotypes via `couple.phase`/`_gametes`), `search_literature` and
+`read_article` (Europe PMC). `Toolbox` validates arguments (streamed tool inputs are not validated by the APIs), keeps the
+budget, reports progress and caps each result (`fit`: shorter lists and strings, notes and caveats (`PROTECT`) cut last
+and only at a sentence, then the least important fields left out, the person's own data last; always valid JSON, and a
+`shortened` entry names what was cut so the model asks again with `focus`). Results point to Mendel's curated result for
+a gene or site (`see_also`), carry the carrier panel's labels for uncertain, milder or low-penetrance alleles, a caveat for
+calls in paralogous sequence or indels in repeats, and the study (author, year, PMID) behind each GWAS association.
+
+Consent is enforced server-side on every tool result: the client sends, per person, `ai` plus the sections the viewer
+unlocked (`health`, `apoe`, `prs`, `roh`) and the shared `family`/`couple` decisions. Sections pass an allowlist (`KEEP`:
+no export-only tables, no relatives' ids; parental origin needs `family`). `redact()` drops items flagged `sensitive`
+without `health` and anything about APOE/Alzheimer without `apoe`, silently: a count of withheld items would reveal a
+finding, so tools add a note that depends only on what is locked. Sections behind their own gate raise
+`ToolError('Withheld: …')`, which tells the model not to look for the data another way. Every GWAS site and genotype
+look-up passes `_site_lock()` before anything is genotyped: the APOE locus and any site a GWAS study ties to Alzheimer
+disease or its markers (`APOE_RX`: amyloid beta, tau, sTREM2, mild cognitive impairment, memory decline) need `apoe`;
+genes linked to hereditary cancer or neurodegeneration, ClinVar pathogenic records for such conditions and sites any
+study ties to a sensitive or proxy trait (`PROXY_RX`: pre-cancers, screening results, PSA levels, cancer treatment and
+its outcomes) need `health`, except the curated trait sites the Traits page shows without an opt-in (there an
+association whose own trait needs an unlock is reduced to the genotype and a pointer to the curated result,
+`_open_traits`). A study counts by the trait ids it is mapped to and by its own names, reported trait and EFO label
+(`_study_needs`; `EXPLICIT_HEALTH`/`EXPLICIT_APOE` list the names no rule recognises, from a sweep of all GWAS Catalog
+labels). The APOE unlock covers only its own words: a name such as 'frontotemporal dementia' needs both (`_label_need`).
+Nearby GWAS associations in `gene_details` need `health`, as on the gene page. Variant
+records (gene details, condition details, variant filters) leave out a variant ClinVar classifies as pathogenic or
+conflicting for a condition that needs an unlock and drop such condition names from the rest (`_open_records`), and
+every count is taken over what the viewer may see. Structural calls pass `_open_sv()` (loss-of-heterozygosity calls need
+`roh`). Without `family`, traits are recomputed without the parents' genomes, family-derived wording is removed
+(`PARENT_TEXT`), phase is 'unknown' and the couple report leaves out the kinship coefficient. Without `health`, the
+carrier section is screening status only: opt-in genes stay 'withheld', and neither the per-gene result, the finding
+counts nor the summary's count of opt-in results is sent, in the section or in the overview. The couple report never includes the check against the couple's children. `python3 -m mendel.ai`
+re-checks these rules against the genomes on the machine.
+
+`POST /api/ai/ask` validates everything before streaming (errors are a normal 400), then streams NDJSON: `tool` /
+`tool_done` (progress), `note` (progress notes or reasoning summaries), `web` and `sources` (Claude's web search/fetch),
+`text` and `cite`, `turn` (`tools` = the text so far was interim, `final` = it is the answer), `phase` (review),
+`refusal`, `error`, `unverified`, `planner` and `done` (usage, cost when priced, model, fallback). `unverified` lists the answer's
+links that no tool result, search or page read returned while answering (compared by PMID, PMCID, DOI or URL), so the
+page can flag a source the model may have recalled rather than retrieved. A client disconnect (Stop) ends the loop.
+
+Planner mode (`planner: true`, from the couple planner's floating panel) needs the couple consent and exactly the two
+partners. The job then offers one more tool, `add_to_planner(trait_id, explanation)` (`PLANNER_TOOLS`, at most
+`DEPTHS[...]['traits']` per question), and the prompt gets a brief (`PLANNER`) naming the curated scores and the traits
+already on the page (`shown`). The tool computes the spread with `couple.tendency()` under the couple's own unlocks
+(`couple_gates`; `prs` is required) and returns it to the model without the partners' own scores unless both have
+their polygenic scores unlocked; the full card goes to the page as a `planner` event, with any link in the
+explanation that nothing retrieved (`unverified`).

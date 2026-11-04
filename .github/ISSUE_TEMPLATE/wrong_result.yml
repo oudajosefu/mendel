@@ -1,0 +1,52 @@
+name: A result looks wrong
+description: Mendel's reading of a variant, gene, medication or score seems incorrect.
+labels: [result, needs-triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Do not post your own or anyone's genotypes or results.** Describe the case with a synthetic example
+        instead, for example "a heterozygous G>A call at rs4244285" or a made-up VCF record.
+
+        Worried about a result for yourself or a relative? Please talk to a doctor or a genetic counsellor: Mendel is
+        educational software, not a medical device, and the maintainers cannot interpret personal results.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you post
+      options:
+        - label: This report contains no real person's genotypes, results, names or screenshots of results.
+          required: true
+  - type: input
+    id: subject
+    attributes:
+      label: Gene, variant, medication or score
+      placeholder: CYP2C19, rs4244285, clopidogrel, PGS000018, ...
+    validations:
+      required: true
+  - type: textarea
+    id: mendel
+    attributes:
+      label: What Mendel reports
+      description: In general terms, for the synthetic example below.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected, and the source
+      description: The guideline, database record, tool or paper that disagrees (CPIC, ClinVar, PharmCAT, ACMG, ...), with a link.
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Synthetic example
+      description: A made-up genotype or VCF record that shows the problem.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Mendel version or commit
+    validations:
+      required: true

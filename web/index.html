@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mendel — your genome, privately</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='11' cy='16' r='7' fill='%230f6e6a'/%3E%3Ccircle cx='21' cy='16' r='7' fill='%23d4783a' fill-opacity='.85'/%3E%3C/svg%3E">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#/" aria-label="Mendel home">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="11" cy="16" r="7" fill="var(--c1)"/><circle cx="21" cy="16" r="7" fill="var(--c2)" fill-opacity=".85"/></svg>
+    Mendel
+  </a>
+  <select id="person" aria-label="Choose a person"></select>
+  <span class="spacer"></span>
+  <label class="switch" title="Show technical details for genetics professionals"><input type="checkbox" id="advanced"> Advanced view</label>
+  <span class="local" title="All analysis runs on this computer. Genomes are never uploaded anywhere.">● Private · runs locally</span>
+</header>
+<div class="shell">
+  <nav class="side" id="nav" aria-label="Sections"></nav>
+  <main id="main" tabindex="-1"></main>
+</div>
+<script src="/app.js"></script>
+</body>
+</html>

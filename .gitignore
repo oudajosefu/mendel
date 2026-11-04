@@ -1,0 +1,9 @@
+# personal genomes and derived results never belong in git
+/data/
+# downloaded reference data (rebuild with: python -m mendel setup)
+/resources/
+# Claude Code / desktop app files are per machine (e.g. the preview launcher names this folder's path)
+/.claude/
+__pycache__/
+*.pyc
+.DS_Store

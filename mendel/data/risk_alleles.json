@@ -1,0 +1,178 @@
+{
+ "about": "Curated, opt-in risk alleles (not ClinVar-driven: ClinVar mixes pathogenic, risk-factor, drug-response and benign labels for these). Wording follows ClinGen's low-penetrance/risk-allele guidance: 'identified' rather than 'positive', absolute risk where known, extrapolations stated. GRCh38 alleles; every REF is checked against the reference by health.check_curated().",
+ "guidance": {"name": "ClinGen Low Penetrance/Risk Allele Working Group (Schmidt et al., Genet Med 2024)", "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC10939896/"},
+ "accessed": "2026-11-03",
+ "panels": [
+  {
+   "id": "apoe",
+   "gene": "APOE",
+   "name": "APOE genotype and Alzheimer disease risk",
+   "sensitive": true,
+   "model": "apoe",
+   "sites": [
+    {"rsid": "rs429358", "chrom": "19", "pos": 44908684, "ref": "T", "alt": "C", "label": "e4 marker (p.Cys130Arg)"},
+    {"rsid": "rs7412", "chrom": "19", "pos": 44908822, "ref": "C", "alt": "T", "label": "e2 marker (p.Arg176Cys)"}
+   ],
+   "evidence": "Established risk allele (e4). APOE is a susceptibility gene, not a diagnostic test.",
+   "action": "No medical action is recommended on the basis of APOE alone, and predictive APOE testing is advised only with genetic counselling (ACMG/NSGC). Exercise, blood-pressure and cholesterol control and not smoking help brain and heart health whatever the genotype. APOE e4 status matters if anti-amyloid treatment (such as lecanemab) is ever considered, because e4 carriers have more brain swelling or bleeding side effects (ARIA); it is then tested clinically.",
+   "results": {
+    "e3/e3": {"result": "not identified", "headline": "APOE e3/e3, the most common genotype: no e4 allele.",
+              "absolute_risk": "Risk is about average or slightly below it. For comparison, about 11% of men and 14% of women in a US community cohort developed Alzheimer disease by age 85 (all genotypes together; Genin 2011)."},
+    "e2/e3": {"result": "not identified", "headline": "APOE e2/e3: no e4 allele; e2 is linked to lower risk.",
+              "absolute_risk": "Below-average risk: the odds were about half those of e3/e3 in people of European ancestry (odds ratio 0.53; Belloy 2023), with smaller effects in other ancestries. Population average for comparison: about 11% of men and 14% of women by age 85 (Genin 2011)."},
+    "e2/e2": {"result": "not identified", "headline": "APOE e2/e2: no e4 allele; lower Alzheimer disease risk.",
+              "absolute_risk": "Below-average risk (odds ratio 0.39 vs e3/e3 in European ancestry; Belloy 2023). Separately, a minority of people with e2/e2 develop a cholesterol and triglyceride disorder (dysbetalipoproteinemia) that a routine lipid test detects."},
+    "e3/e4": {"result": "identified", "headline": "APOE e3/e4: one e4 allele, which raises Alzheimer disease risk.",
+              "absolute_risk": "In a US cohort about 23% of men and 30% of women with e3/e4 developed Alzheimer disease by age 85, compared with about 11% and 14% for everyone (Genin 2011); most people with e3/e4 never develop it. Odds ratios vs e3/e3 by ancestry: 3.5 European, 2.2 African, 1.9 Hispanic, 4.5 East Asian (Belloy 2023); there is no Middle Eastern estimate."},
+    "e2/e4": {"result": "identified", "headline": "APOE e2/e4: one e4 and one e2 allele (the rare e1/e3 cannot be told apart here).",
+              "absolute_risk": "Odds ratio about 2.2 vs e3/e3 in European ancestry (1.6 African, 1.1 Hispanic; Belloy 2023). Lifetime risk is not well established; it probably lies between e3/e3 (about average: 11% of men and 14% of women by age 85) and e3/e4 (about 23% and 30%; Genin 2011)."},
+    "e4/e4": {"result": "identified", "headline": "APOE e4/e4: two e4 alleles, the highest-risk common genotype.",
+              "absolute_risk": "In a US cohort about 51% of men and 60% of women with e4/e4 developed Alzheimer disease by age 85 (Genin 2011). Odds ratios vs e3/e3: 13.0 European, 6.5 African, 3.6 Hispanic (Belloy 2023). Nearly all e4/e4 carriers show Alzheimer brain changes by age 65; among those who develop symptoms, they began at about 65 on average (Fortea 2024)."},
+    "rare": {"result": "not assessed", "headline": "A rare APOE allele combination (e1): not interpreted here; a clinical test can confirm it.",
+             "absolute_risk": "No reliable risk estimate."}
+   },
+   "limitations": [
+    "Odds ratios compare with e3/e3 and are not absolute risks; lifetime-risk figures come from US and European cohorts.",
+    "No risk estimates exist for Middle Eastern ancestry.",
+    "Many people with e4 never develop Alzheimer disease and many without e4 do; age, sex, other genes and health all matter.",
+    "e2/e4 and the rare e1/e3 cannot be distinguished without phasing."
+   ],
+   "sources": [
+    {"name": "Belloy et al., APOE genotype and Alzheimer disease risk across age, sex, and population ancestry, JAMA Neurol 2023", "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC10628838/"},
+    {"name": "Genin et al., APOE and Alzheimer disease: a major gene with semi-dominant inheritance, Mol Psychiatry 2011", "url": "https://doi.org/10.1038/mp.2011.52"},
+    {"name": "Fortea et al., APOE4 homozygosity represents a distinct genetic form of Alzheimer's disease, Nat Med 2024", "url": "https://doi.org/10.1038/s41591-024-02931-w"},
+    {"name": "Goldman et al., Genetic counseling and testing for Alzheimer disease: ACMG/NSGC practice guideline, Genet Med 2011", "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC3326653/"},
+    {"name": "Leqembi (lecanemab) prescribing information, DailyMed", "url": "https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=9d1ff786-e577-410a-a273-c4d7d0e4e975"}
+   ]
+  },
+  {
+   "id": "f5_leiden",
+   "gene": "F5",
+   "name": "Factor V Leiden and vein-clot risk",
+   "sensitive": false,
+   "model": "alleles",
+   "sites": [
+    {"rsid": "rs6025", "chrom": "1", "pos": 169549811, "ref": "C", "alt": "T", "label": "Leiden"}
+   ],
+   "evidence": "Established risk allele (ClinGen terminology); the usefulness of testing people without a clot history is debated.",
+   "action": "No treatment is needed for the variant alone, and routine testing of people without clots is not recommended (ASH 2023), so blood thinners are not started on this result alone. Tell your clinician before estrogen-containing contraception or hormone therapy, in pregnancy, before major surgery or long immobility, and if relatives have had clots.",
+   "results": {
+    "normal/normal": {"result": "not identified", "headline": "No factor V Leiden allele.",
+                      "absolute_risk": "Vein-clot risk from this variant is that of the general population: about 1 in 1,000 people per year (MedlinePlus).",
+                      "action": "No action."},
+    "Leiden/normal": {"result": "identified", "headline": "One copy of factor V Leiden (heterozygous).",
+                      "absolute_risk": "Vein-clot risk rises from about 1 to roughly 3-8 in 1,000 per year; about 90% of people with factor V Leiden never have a clot (MedlinePlus)."},
+    "Leiden/Leiden": {"result": "identified", "headline": "Two copies of factor V Leiden (homozygous).",
+                      "absolute_risk": "Clot risk is substantially higher than with one copy (MedlinePlus cites up to about 80 in 1,000); discuss with a clinician or hematologist."}
+   },
+   "limitations": [
+    "Other inherited thrombophilias (protein C, protein S or antithrombin deficiency) are not assessed.",
+    "Most clots have non-genetic triggers such as surgery, immobility, estrogen, pregnancy or cancer.",
+    "Carrier and risk figures come mainly from European-ancestry studies (3-8% of Europeans carry one copy)."
+   ],
+   "sources": [
+    {"name": "MedlinePlus Genetics: Factor V Leiden thrombophilia (updated 2023-08-10)", "url": "https://medlineplus.gov/genetics/condition/factor-v-leiden-thrombophilia/"},
+    {"name": "Middeldorp et al., ASH 2023 guidelines for thrombophilia testing, Blood Adv 2023", "url": "https://doi.org/10.1182/bloodadvances.2023010177"}
+   ]
+  },
+  {
+   "id": "f2_g20210a",
+   "gene": "F2",
+   "name": "Prothrombin G20210A and vein-clot risk",
+   "sensitive": false,
+   "model": "alleles",
+   "sites": [
+    {"rsid": "rs1799963", "chrom": "11", "pos": 46739505, "ref": "G", "alt": "A", "label": "G20210A"}
+   ],
+   "evidence": "Established risk allele (ClinGen terminology); the usefulness of testing people without a clot history is debated.",
+   "action": "No treatment is needed for the variant alone. Tell your clinician before estrogen-containing contraception or hormone therapy, in pregnancy, before major surgery or long immobility, and if relatives have had clots.",
+   "results": {
+    "normal/normal": {"result": "not identified", "headline": "No prothrombin G20210A allele.",
+                      "absolute_risk": "Vein-clot risk from this variant is that of the general population: about 1 in 1,000 people per year.",
+                      "action": "No action."},
+    "G20210A/normal": {"result": "identified", "headline": "One copy of prothrombin G20210A (heterozygous).",
+                       "absolute_risk": "Vein-clot risk is about 2-5 times average (MedlinePlus), roughly 2-5 in 1,000 per year (estimated by applying that relative risk to the 1 in 1,000 baseline); many carriers never have a clot."},
+    "G20210A/G20210A": {"result": "identified", "headline": "Two copies of prothrombin G20210A (homozygous), which is rare.",
+                        "absolute_risk": "Risk is higher than with one copy (MedlinePlus) but not precisely known; discuss with a clinician."}
+   },
+   "limitations": [
+    "Other inherited thrombophilias are not assessed.",
+    "Most clots have non-genetic triggers such as surgery, immobility, estrogen, pregnancy or cancer.",
+    "Figures come mainly from European-ancestry studies (2-5% of Americans of European ancestry carry it)."
+   ],
+   "sources": [
+    {"name": "MedlinePlus Genetics: Prothrombin thrombophilia (updated 2025-01-14)", "url": "https://medlineplus.gov/genetics/condition/prothrombin-thrombophilia/"},
+    {"name": "Middeldorp et al., ASH 2023 guidelines for thrombophilia testing, Blood Adv 2023", "url": "https://doi.org/10.1182/bloodadvances.2023010177"}
+   ]
+  },
+  {
+   "id": "hfe",
+   "gene": "HFE",
+   "name": "HFE genotype and hereditary hemochromatosis (iron overload)",
+   "sensitive": false,
+   "model": "alleles",
+   "sites": [
+    {"rsid": "rs1800562", "chrom": "6", "pos": 26092913, "ref": "G", "alt": "A", "label": "C282Y"},
+    {"rsid": "rs1799945", "chrom": "6", "pos": 26090951, "ref": "C", "alt": "G", "label": "H63D"}
+   ],
+   "evidence": "C282Y/C282Y: established, pathogenic with low penetrance (an ACMG secondary finding). C282Y/H63D: low risk. H63D alone: minimal.",
+   "action": "No action needed for this result. HFE is not part of routine carrier screening; if relatives have iron overload, a clinician can check iron levels (ferritin and transferrin saturation).",
+   "results": {
+    "normal/normal": {"result": "not identified", "headline": "Neither common HFE variant (C282Y, H63D) found.",
+                      "absolute_risk": "HFE-related hemochromatosis is very unlikely; rarer causes are not assessed here."},
+    "C282Y/normal": {"result": "not identified", "headline": "Carrier of one C282Y copy: this does not cause hemochromatosis on its own.",
+                     "absolute_risk": "Iron-overload risk is about that of the general population."},
+    "H63D/normal": {"result": "not identified", "headline": "One copy of the mild H63D variant: no health effect expected.",
+                    "absolute_risk": "Iron-overload risk is about that of the general population."},
+    "H63D/H63D": {"result": "not identified", "headline": "Two copies of the mild H63D variant: iron overload is rare with this genotype.",
+                  "absolute_risk": "Risk is close to that of the general population."},
+    "C282Y/H63D": {"result": "identified", "headline": "C282Y/H63D (compound heterozygous): a mild-risk genotype.",
+                   "absolute_risk": "Most people with this genotype never develop iron overload; disease usually needs extra factors such as heavy alcohol use, fatty liver or diabetes, and the excess illness seen in UK Biobank was small (Pilling 2019).",
+                   "action": "No action unless you have symptoms or liver disease; then ferritin and transferrin saturation are simple blood tests."},
+    "C282Y/C282Y": {"result": "identified", "headline": "C282Y/C282Y (homozygous): the classic hereditary hemochromatosis genotype, also an ACMG secondary finding.",
+                    "absolute_risk": "About 28% of homozygous men and 1% of homozygous women developed iron-overload disease in a long-term Australian study (Allen 2008); in UK Biobank 22% of homozygous men and 10% of women had been diagnosed with hemochromatosis by the end of follow-up (Pilling 2019).",
+                    "action": "Ask your clinician for ferritin and transferrin saturation tests. Iron overload found early is treated simply by regular blood removal (venesection), which prevents organ damage."}
+   },
+   "limitations": [
+    "Penetrance figures come from European-ancestry cohorts; C282Y is less common in Middle Eastern populations.",
+    "Rarer causes of hemochromatosis (HJV, HAMP, TFR2, SLC40A1) are not assessed.",
+    "A genotype cannot show iron levels; blood tests do."
+   ],
+   "sources": [
+    {"name": "Allen et al., Iron-overload-related disease in HFE hereditary hemochromatosis, N Engl J Med 2008", "url": "https://doi.org/10.1056/NEJMoa073286"},
+    {"name": "Pilling et al., Common conditions associated with hereditary haemochromatosis genetic variants: cohort study in UK Biobank, BMJ 2019", "url": "https://doi.org/10.1136/bmj.k5222"},
+    {"name": "ACMG SF v3.3 (HFE: p.Cys282Tyr homozygotes only), Genet Med 2025", "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC12318660/"}
+   ]
+  },
+  {
+   "id": "lpa",
+   "gene": "LPA",
+   "name": "Lipoprotein(a) variants and heart disease risk",
+   "sensitive": false,
+   "model": "count",
+   "sites": [
+    {"rsid": "rs10455872", "chrom": "6", "pos": 160589086, "ref": "A", "alt": "G", "label": "rs10455872"},
+    {"rsid": "rs3798220", "chrom": "6", "pos": 160540105, "ref": "T", "alt": "C", "label": "rs3798220"}
+   ],
+   "evidence": "Established association with a moderate effect (odds ratio 1.5-2.6), below ClinGen's usual 2-3-fold reporting threshold; shown because the follow-up, a blood test, is simple and harmless.",
+   "action": "A one-time Lp(a) blood test, which the European Atherosclerosis Society (2022) recommends for every adult anyway, shows the actual level; a clinician combines it with blood pressure, cholesterol, smoking and diabetes to judge heart risk.",
+   "results": {
+    "0": {"result": "not identified", "headline": "Neither common Lp(a)-raising variant found.",
+          "absolute_risk": "This does not rule out a high Lp(a) level: most inherited variation in Lp(a) comes from the number of KIV-2 repeats in LPA, which these data cannot measure."},
+    "1": {"result": "identified", "headline": "One Lp(a)-raising variant: your Lp(a) level is likely higher than average.",
+          "absolute_risk": "People with one variant had about 1.5 times the odds of coronary heart disease (Clarke 2009). The effect works through the Lp(a) level, so the blood level, not this genotype, sets the actual risk; no absolute risk can be given from the genotype alone."},
+    "2+": {"result": "identified", "headline": "Two or more Lp(a)-raising variant copies: your Lp(a) level is likely high.",
+           "absolute_risk": "People with two or more had about 2.6 times the odds of coronary heart disease (Clarke 2009). The effect works through the Lp(a) level, so the blood level sets the actual risk; no absolute risk can be given from the genotype alone."}
+   },
+   "limitations": [
+    "Effect sizes come from European-ancestry studies.",
+    "KIV-2 copy number, the main genetic driver of Lp(a), is not measured.",
+    "ClinVar labels both SNPs benign: they are risk markers, not disease variants."
+   ],
+   "sources": [
+    {"name": "Clarke et al., Genetic variants associated with Lp(a) lipoprotein level and coronary disease, N Engl J Med 2009", "url": "https://doi.org/10.1056/NEJMoa0902604"},
+    {"name": "Kronenberg et al., Lipoprotein(a) in atherosclerotic cardiovascular disease and aortic stenosis: EAS consensus statement, Eur Heart J 2022", "url": "https://doi.org/10.1093/eurheartj/ehac361"}
+   ]
+  }
+ ]
+}

@@ -1,0 +1,95 @@
+name: Bug report
+description: Something in Mendel does not work as it should.
+labels: [bug, needs-triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. **Issues are public and permanent.** Mendel runs on your own computer, and nobody
+        needs your genome to fix a bug: please show the problem with the demo genome (`mendel demo`) or a few
+        synthetic VCF records.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you post
+      options:
+        - label: >-
+            This report contains no real genome data: no VCF, gVCF, BAM or FASTQ contents, genotypes, results,
+            haplogroups, relationships, names, screenshots of results or API keys, mine or anyone else's.
+          required: true
+        - label: I searched the existing issues and this is not a duplicate.
+          required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      value: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Setup or import
+        - Health findings
+        - Carrier status
+        - Medications (pharmacogenomics)
+        - Traits
+        - Ancestry and lineages
+        - Polygenic scores
+        - Genome explorer
+        - Family
+        - Couple planner
+        - Ask AI
+        - Web UI
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Mendel version or commit
+      placeholder: "0.1.0, or the output of: git rev-parse --short HEAD"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Operating system, Python and bcftools versions
+      placeholder: macOS 26.1, Python 3.13.5, bcftools 1.22
+    validations:
+      required: true
+  - type: dropdown
+    id: input
+    attributes:
+      label: Input
+      description: Only if the bug is about importing or reading a file.
+      options:
+        - Not about an input file
+        - gVCF (GRCh38)
+        - VCF without reference blocks (GRCh38)
+        - Manta SV or Canvas CNV VCF
+        - Something else (describe it above)
+  - type: input
+    id: provider
+    attributes:
+      label: Sequencing provider
+      description: Only if relevant. Files from different providers differ in small ways.
+      placeholder: Sequencing.com, Nebula / DNA Complete, Dante, ...
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error messages or logs
+      description: Remove file paths, names, positions with genotypes and anything else personal before pasting.
+      render: shell

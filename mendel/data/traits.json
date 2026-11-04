@@ -1,0 +1,2464 @@
+{
+ "version": "2026-11-03",
+ "build": "GRCh38 (Ensembl contig names); alleles on the + strand",
+ "frequencies": {
+  "name": "gnomAD v4.1 joint exomes+genomes",
+  "licence": "CC0 1.0",
+  "url": "https://gnomad.broadinstitute.org/news/2024-04-gnomad-v4-1",
+  "note": "freq = alternate-allele frequency by genetic ancestry group; mid_an = allele number in the Middle Eastern group (about 294 for genome-only positions)."
+ },
+ "traits": [
+  {
+   "key": "lactase",
+   "label": "Lactase persistence (digesting milk sugar as an adult)",
+   "category": "nutrition",
+   "evidence": "strong",
+   "model": "count",
+   "variants": [
+    {
+     "rsid": "rs4988235",
+     "gene": "MCM6",
+     "chrom": "2",
+     "pos": 135851076,
+     "ref": "G",
+     "alt": "A",
+     "effect": "A",
+     "name": "LCT -13910 C>T (European allele)",
+     "freq": {
+      "all": 0.397,
+      "mid": 0.0612,
+      "mid_an": 294,
+      "nfe": 0.635,
+      "afr": 0.121,
+      "eas": 0.00212,
+      "sas": 0.163,
+      "amr": 0.227,
+      "asj": 0.13,
+      "fin": 0.577
+     }
+    },
+    {
+     "rsid": "rs41380347",
+     "gene": "MCM6",
+     "chrom": "2",
+     "pos": 135851081,
+     "ref": "A",
+     "alt": "C",
+     "effect": "C",
+     "name": "LCT -13915 T>G (Arabian / Middle Eastern allele)",
+     "freq": {
+      "all": 0.000597,
+      "mid": 0.109,
+      "mid_an": 294,
+      "nfe": 7.35e-05,
+      "afr": 9.62e-05,
+      "eas": 0.0,
+      "sas": 0.000207,
+      "amr": 0.00262,
+      "asj": 0.0,
+      "fin": 0.0
+     }
+    },
+    {
+     "rsid": "rs41525747",
+     "gene": "MCM6",
+     "chrom": "2",
+     "pos": 135851073,
+     "ref": "G",
+     "alt": "C",
+     "effect": "C",
+     "name": "LCT -13907 C>G (East African allele)",
+     "freq": {
+      "all": 3.29e-05,
+      "mid": 0.0,
+      "mid_an": 316,
+      "nfe": 0.0,
+      "afr": 0.000121,
+      "eas": 0.0,
+      "sas": 0.0,
+      "amr": 0.0,
+      "asj": 0.0,
+      "fin": 0.0
+     }
+    },
+    {
+     "rsid": "rs145946881",
+     "gene": "MCM6",
+     "chrom": "2",
+     "pos": 135851176,
+     "ref": "C",
+     "alt": "G",
+     "effect": "G",
+     "name": "LCT -14010 G>C (East African allele)",
+     "freq": {
+      "all": 0.000158,
+      "mid": 0.0,
+      "mid_an": 294,
+      "nfe": 0.0,
+      "afr": 0.000553,
+      "eas": 0.0,
+      "sas": 0.000207,
+      "amr": 0.0,
+      "asj": 0.0,
+      "fin": 0.0
+     }
+    },
+    {
+     "rsid": "rs869051967",
+     "gene": "MCM6",
+     "chrom": "2",
+     "pos": 135851175,
+     "ref": "A",
+     "alt": "C",
+     "effect": "C",
+     "name": "LCT -14009 T>G (East African / Arabian allele)",
+     "freq": {
+      "all": 3.94e-05,
+      "mid": 0.0068,
+      "mid_an": 294,
+      "nfe": 1.47e-05,
+      "afr": 7.22e-05,
+      "eas": 0.0,
+      "sas": 0.0,
+      "amr": 0.0,
+      "asj": 0.0,
+      "fin": 0.0
+     }
+    }
+   ],
+   "about": "Lactase, the enzyme that digests milk sugar, normally switches off after weaning. Five known variants in an enhancer upstream of the LCT gene keep it switched on; one copy of any of them is enough (dominant).",
+   "outcomes": [
+    {
+     "min": 1,
+     "value": "likely lactase persistent",
+     "text": "You carry at least one known lactase-persistence allele. One copy is usually enough to keep lactase active into adulthood, so milk sugar is typically digested well."
+    },
+    {
+     "min": 0,
+     "value": "likely lactase non-persistent",
+     "text": "None of the five known lactase-persistence alleles was found. Like most adults worldwide, your lactase activity has probably declined since childhood. Many people with this result still tolerate small amounts of milk, and yoghurt and hard cheese are usually easier; symptoms vary."
+    }
+   ],
+   "population": "Persistence alleles differ by region: -13910*T dominates in Europe, -13915*G in the Arabian Peninsula (carried by 76.9% of 432 Saudi newborn samples, Imtiaz 2007), and -13907*G, -14010*C and -14009*G mainly in East Africa. In gnomAD v4.1 Middle Eastern genomes -13915*G (0.109) is more common than -13910*T (0.061); together they imply that roughly one person in three in that group carries a persistence allele (from only 147 genomes, so approximate). The Levant has much less: in 112 Jordanians each of the two alleles had a frequency of about 0.05 (Enattah 2008). Breath tests found that about a quarter of adults from the settled west of Jordan and from Palestine digest lactose, against about three quarters of Jordanian Bedouins (Hijazi 1983), and a 2024 genotype study estimated 16% of urban Jordanians, 30% of Jordan Valley farmers and 62% of Bedouins (Alkaraki 2024). So a non-persistent result is the usual one in the settled Levant.",
+   "limitations": [
+    "The known alleles do not explain all lactase persistence worldwide (Itan 2010); a hydrogen breath test measures the actual trait.",
+    "How much milk you tolerate also depends on the dose and your gut bacteria."
+   ],
+   "sources": [
+    {
+     "name": "Enattah et al. 2002, Nat Genet",
+     "pmid": "11788828",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/11788828/"
+    },
+    {
+     "name": "Tishkoff et al. 2007, Nat Genet",
+     "pmid": "17159977",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/17159977/"
+    },
+    {
+     "name": "Enattah et al. 2008, Am J Hum Genet",
+     "pmid": "18179885",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/18179885/"
+    },
+    {
+     "name": "Imtiaz et al. 2007, J Med Genet",
+     "pmid": "17911653",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/17911653/"
+    },
+    {
+     "name": "Jones et al. 2013, Am J Hum Genet",
+     "pmid": "23993196",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/23993196/"
+    },
+    {
+     "name": "Itan et al. 2010, BMC Evol Biol",
+     "pmid": "20144208",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/20144208/"
+    },
+    {
+     "name": "Ingram et al. 2009, Hum Genet",
+     "pmid": "19034520",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/19034520/"
+    },
+    {
+     "name": "Hijazi et al. 1983, Trop Geogr Med",
+     "pmid": "6412407",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/6412407/"
+    },
+    {
+     "name": "Alkaraki et al. 2024, Heliyon",
+     "pmid": "39027493",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/39027493/"
+    }
+   ]
+  },
+  {
+   "key": "earwax",
+   "label": "Earwax type and underarm odour (ABCC11)",
+   "category": "other",
+   "evidence": "strong",
+   "model": "count",
+   "variants": [
+    {
+     "rsid": "rs17822931",
+     "gene": "ABCC11",
+     "chrom": "16",
+     "pos": 48224287,
+     "ref": "C",
+     "alt": "T",
+     "effect": "T",
+     "name": "c.538G>A (p.Gly180Arg)",
+     "note": "Gene on the minus strand: + strand T = gene-strand A.",
+     "freq": {
+      "all": 0.166,
+      "mid": 0.0836,
+      "mid_an": 6062,
+      "nfe": 0.128,
+      "afr": 0.0255,
+      "eas": 0.871,
+      "sas": 0.405,
+      "amr": 0.148,
+      "asj": 0.109,
+      "fin": 0.231
+     }
+    }
+   ],
+   "about": "ABCC11 pumps odour precursors and earwax lipids out of apocrine glands. The 538A allele disables it; two copies are needed for the dry type (recessive).",
+   "outcomes": [
+    {
+     "min": 2,
+     "value": "dry earwax, little underarm odour",
+     "text": "Two copies of the 538A allele: dry, flaky earwax and much less underarm odour, because the transporter that releases odour precursors is not working."
+    },
+    {
+     "min": 0,
+     "value": "wet earwax",
+     "text": "At least one working ABCC11 copy: wet (sticky) earwax and typical underarm odour. One working copy is enough."
+    }
+   ],
+   "population": "The dry-type allele is very common in East Asia (0.87 in gnomAD v4.1) and uncommon elsewhere: 0.084 in the Middle Eastern group, 0.13 in Europeans, 0.03 in Africans.",
+   "limitations": [
+    "A rare 27-bp deletion in ABCC11 that also causes dry earwax is not tested."
+   ],
+   "sources": [
+    {
+     "name": "Yoshiura et al. 2006, Nat Genet",
+     "pmid": "16444273",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/16444273/"
+    },
+    {
+     "name": "Martin et al. 2010, J Invest Dermatol",
+     "pmid": "19710689",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/19710689/"
+    }
+   ]
+  },
+  {
+   "key": "secretor",
+   "label": "Secretor status and norovirus resistance (FUT2)",
+   "category": "blood",
+   "evidence": "strong",
+   "model": "haplotype",
+   "variants": [
+    {
+     "rsid": "rs601338",
+     "gene": "FUT2",
+     "chrom": "19",
+     "pos": 48703417,
+     "ref": "G",
+     "alt": "A",
+     "effect": "A",
+     "name": "c.461G>A (p.Trp154Ter; legacy c.428G>A W143X, \"se428\")",
+     "freq": {
+      "all": 0.458,
+      "mid": 0.517,
+      "mid_an": 6058,
+      "nfe": 0.496,
+      "afr": 0.499,
+      "eas": 0.00185,
+      "sas": 0.319,
+      "amr": 0.3,
+      "asj": 0.446,
+      "fin": 0.375
+     }
+    },
+    {
+     "rsid": "rs1047781",
+     "gene": "FUT2",
+     "chrom": "19",
+     "pos": 48703374,
+     "ref": "A",
+     "alt": "T",
+     "effect": "T",
+     "name": "c.418A>T (p.Ile140Phe; legacy c.385A>T, weak \"Se385\")",
+     "freq": {
+      "all": 0.0141,
+      "mid": 0.00198,
+      "mid_an": 6062,
+      "nfe": 0.000203,
+      "afr": 0.000959,
+      "eas": 0.441,
+      "sas": 0.0106,
+      "amr": 0.00155,
+      "asj": 0.00118,
+      "fin": 0.0
+     }
+    }
+   ],
+   "about": "FUT2 adds the sugar that lets ABO blood-group antigens appear in saliva, mucus and the gut lining. People with two non-working copies are \"non-secretors\".",
+   "haplotypes": {
+    "Se": {
+     "alleles": [
+      0,
+      0
+     ],
+     "class": "Se",
+     "prior": 0.481,
+     "note": "working FUT2"
+    },
+    "se428": {
+     "alleles": [
+      1,
+      0
+     ],
+     "class": "se",
+     "prior": 0.517,
+     "note": "stop variant, no enzyme"
+    },
+    "Se385": {
+     "alleles": [
+      0,
+      1
+     ],
+     "class": "w",
+     "prior": 0.0019,
+     "note": "weak allele, common in East Asia"
+    }
+   },
+   "pairs": {
+    "Se+Se": "secretor",
+    "Se+se": "secretor",
+    "Se+w": "secretor",
+    "se+se": "non-secretor",
+    "se+w": "weak secretor",
+    "w+w": "weak secretor"
+   },
+   "outcomes": [
+    {
+     "value": "secretor",
+     "text": "At least one working FUT2 copy: you secrete ABO antigens into saliva and the gut (like about 3 in 4 people). Secretors can be infected by Norwalk virus and most common norovirus strains."
+    },
+    {
+     "value": "non-secretor",
+     "text": "Both FUT2 copies carry the common stop variant, so you are a non-secretor: ABO antigens are absent from saliva and gut mucus. In a human challenge study no non-secretor was infected by Norwalk virus; protection against other norovirus strains is partial, not complete. Non-secretor status is also linked, at population level, to higher vitamin B12 levels and a different gut microbiome."
+    },
+    {
+     "value": "weak secretor",
+     "text": "You carry the weak Se385 allele and no working copy: reduced (partial) secretion of ABO antigens."
+    }
+   ],
+   "population": "The W154X (se428) allele frequency is 0.52 in gnomAD v4.1 Middle Eastern samples and 0.50 in Europeans, so about a quarter of people are non-secretors; it is nearly absent in East Asia, where the weak Se385 allele (0.44) takes its place.",
+   "limitations": [
+    "Rarer FUT2 null alleles (including the fusion allele seen in some Asian populations) are not tested; Lewis blood group (FUT3) is not assessed."
+   ],
+   "sources": [
+    {
+     "name": "Kelly et al. 1995, J Biol Chem",
+     "pmid": "7876235",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/7876235/"
+    },
+    {
+     "name": "Lindesmith et al. 2003, Nat Med",
+     "pmid": "12692541",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/12692541/"
+    },
+    {
+     "name": "Hazra et al. 2008, Nat Genet",
+     "pmid": "18776911",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/18776911/"
+    }
+   ]
+  },
+  {
+   "key": "alcohol_flush",
+   "label": "Alcohol flush reaction (ALDH2)",
+   "category": "metabolism",
+   "evidence": "strong",
+   "model": "count",
+   "variants": [
+    {
+     "rsid": "rs671",
+     "gene": "ALDH2",
+     "chrom": "12",
+     "pos": 111803962,
+     "ref": "G",
+     "alt": "A",
+     "effect": "A",
+     "name": "c.1510G>A (p.Glu504Lys; ALDH2*2, legacy E487K)",
+     "freq": {
+      "all": 0.00704,
+      "mid": 0.000165,
+      "mid_an": 6052,
+      "nfe": 3.57e-05,
+      "afr": 0.000174,
+      "eas": 0.244,
+      "sas": 0.000255,
+      "amr": 0.000472,
+      "asj": 0.0,
+      "fin": 4.71e-05
+     }
+    }
+   ],
+   "about": "ALDH2 clears acetaldehyde, the toxic first breakdown product of alcohol. The ALDH2*2 variant enzyme is inactive and also blocks the normal copy (dominant-negative).",
+   "outcomes": [
+    {
+     "min": 2,
+     "value": "strong flush, alcohol poorly tolerated",
+     "text": "Two ALDH2*2 copies: ALDH2 activity is nearly absent, so even small amounts of alcohol cause strong flushing, palpitations and nausea."
+    },
+    {
+     "min": 1,
+     "value": "flush reaction likely",
+     "text": "One ALDH2*2 copy: acetaldehyde builds up after drinking, causing facial flushing, a racing heart and nausea. Carriers who drink regularly have a markedly higher risk of oesophageal cancer than non-carriers drinking the same amount, a strong reason to keep alcohol low."
+    },
+    {
+     "min": 0,
+     "value": "no ALDH2*2 variant",
+     "text": "No ALDH2*2 allele: normal acetaldehyde clearance. This is expected for almost everyone of Middle Eastern, European or African ancestry."
+    }
+   ],
+   "population": "ALDH2*2 is an East Asian allele (0.24 in gnomAD v4.1 East Asians) and essentially absent elsewhere (Middle Eastern 0.0002).",
+   "limitations": [
+    "Flushing after alcohol also has non-genetic causes, including some medicines."
+   ],
+   "sources": [
+    {
+     "name": "Brooks et al. 2009, PLoS Med",
+     "pmid": "19320537",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/19320537/"
+    }
+   ]
+  },
+  {
+   "key": "alcohol_metabolism",
+   "label": "Alcohol breakdown speed (ADH1B)",
+   "category": "metabolism",
+   "evidence": "strong",
+   "model": "count",
+   "variants": [
+    {
+     "rsid": "rs1229984",
+     "gene": "ADH1B",
+     "chrom": "4",
+     "pos": 99318162,
+     "ref": "T",
+     "alt": "C",
+     "effect": "T",
+     "name": "p.Arg48His (ADH1B*2 = His48)",
+     "note": "The GRCh38 reference carries the His48 (*2) allele, so the fast allele is the REF base T (gene-strand A); ALT C is the common Arg48 (*1) allele.",
+     "freq": {
+      "all": 0.943,
+      "mid": 0.786,
+      "mid_an": 6060,
+      "nfe": 0.971,
+      "afr": 0.988,
+      "eas": 0.256,
+      "sas": 0.951,
+      "amr": 0.939,
+      "asj": 0.735,
+      "fin": 0.996
+     }
+    }
+   ],
+   "about": "ADH1B turns alcohol into acetaldehyde. The His48 form (ADH1B*2) works much faster, so acetaldehyde peaks sooner after drinking.",
+   "outcomes": [
+    {
+     "min": 2,
+     "value": "fast ADH1B (two *2 copies)",
+     "text": "Two ADH1B*2 copies: very fast first step of alcohol breakdown. People with this allele tend to drink less and have a lower risk of alcohol dependence."
+    },
+    {
+     "min": 1,
+     "value": "faster ADH1B (one *2 copy)",
+     "text": "One ADH1B*2 copy: faster first step of alcohol breakdown. On average carriers drink less and have a lower risk of alcohol dependence; it does not make drinking safe."
+    },
+    {
+     "min": 0,
+     "value": "typical ADH1B",
+     "text": "Two copies of the common ADH1B*1 (Arg48) allele: typical speed of alcohol breakdown."
+    }
+   ],
+   "population": "ADH1B*2 is common in East Asia (0.74 in gnomAD v4.1) and notably frequent in the Middle Eastern group (0.21), but rare in Europeans (0.03) and Africans (0.01).",
+   "limitations": [
+    "The link to drinking behaviour is statistical: it is one of the strongest genetic effects on alcohol use, yet it explains only a small part of any one person's risk."
+   ],
+   "sources": [
+    {
+     "name": "Bierut et al. 2012, Mol Psychiatry",
+     "pmid": "21968928",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/21968928/"
+    },
+    {
+     "name": "Walters et al. 2018, Nat Neurosci",
+     "pmid": "30482948",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/30482948/"
+    }
+   ]
+  },
+  {
+   "key": "red_hair",
+   "label": "Red hair and sun-sensitive skin (MC1R)",
+   "category": "appearance",
+   "evidence": "strong",
+   "model": "count",
+   "variants": [
+    {
+     "rsid": "rs1805007",
+     "gene": "MC1R",
+     "chrom": "16",
+     "pos": 89919709,
+     "ref": "C",
+     "alt": "T",
+     "effect": "T",
+     "name": "c.451C>T (p.Arg151Cys, R151C)",
+     "freq": {
+      "all": 0.0749,
+      "mid": 0.00874,
+      "mid_an": 6062,
+      "nfe": 0.0918,
+      "afr": 0.0131,
+      "eas": 0.000735,
+      "sas": 0.00404,
+      "amr": 0.0126,
+      "asj": 0.0685,
+      "fin": 0.0671
+     }
+    },
+    {
+     "rsid": "rs1805008",
+     "gene": "MC1R",
+     "chrom": "16",
+     "pos": 89919736,
+     "ref": "C",
+     "alt": "T",
+     "effect": "T",
+     "name": "c.478C>T (p.Arg160Trp, R160W)",
+     "freq": {
+      "all": 0.0685,
+      "mid": 0.0173,
+      "mid_an": 6054,
+      "nfe": 0.0839,
+      "afr": 0.0121,
+      "eas": 2.23e-05,
+      "sas": 0.00605,
+      "amr": 0.00962,
+      "asj": 0.0567,
+      "fin": 0.0652
+     }
+    },
+    {
+     "rsid": "rs1805009",
+     "gene": "MC1R",
+     "chrom": "16",
+     "pos": 89920138,
+     "ref": "G",
+     "alt": "C",
+     "effect": "C",
+     "name": "c.880G>C (p.Asp294His, D294H)",
+     "freq": {
+      "all": 0.0181,
+      "mid": 0.00231,
+      "mid_an": 6062,
+      "nfe": 0.0228,
+      "afr": 0.00352,
+      "eas": 0.0,
+      "sas": 4.39e-05,
+      "amr": 0.00848,
+      "asj": 0.00209,
+      "fin": 0.00219
+     }
+    },
+    {
+     "rsid": "rs1805006",
+     "gene": "MC1R",
+     "chrom": "16",
+     "pos": 89919510,
+     "ref": "C",
+     "alt": "A",
+     "effect": "A",
+     "name": "c.252C>A (p.Asp84Glu, D84E)",
+     "freq": {
+      "all": 0.00948,
+      "mid": 0.000495,
+      "mid_an": 6058,
+      "nfe": 0.0121,
+      "afr": 0.00184,
+      "eas": 0.0,
+      "sas": 0.000121,
+      "amr": 0.00202,
+      "asj": 0.00179,
+      "fin": 0.00205
+     }
+    },
+    {
+     "rsid": "rs11547464",
+     "gene": "MC1R",
+     "chrom": "16",
+     "pos": 89919683,
+     "ref": "G",
+     "alt": "A",
+     "effect": "A",
+     "name": "c.425G>A (p.Arg142His, R142H)",
+     "freq": {
+      "all": 0.00629,
+      "mid": 0.013,
+      "mid_an": 6060,
+      "nfe": 0.00719,
+      "afr": 0.00119,
+      "eas": 4.46e-05,
+      "sas": 0.000242,
+      "amr": 0.00673,
+      "asj": 0.0177,
+      "fin": 0.00111
+     }
+    }
+   ],
+   "about": "MC1R switches pigment cells from red-yellow pheomelanin to brown-black eumelanin. Five strong loss-of-function (\"R\") variants are counted here.",
+   "outcomes": [
+    {
+     "min": 2,
+     "value": "red hair likely",
+     "evidence": "strong",
+     "text": "Two MC1R \"R\" variants: the combination found in most red-haired people, usually with very fair, freckling, sun-sensitive skin (good reason for careful sun protection). If two different variants were on the same chromosome copy the effect would be that of a single carrier; that is uncommon."
+    },
+    {
+     "min": 1,
+     "value": "one red-hair variant (carrier)",
+     "evidence": "moderate",
+     "text": "One MC1R \"R\" variant: red hair is uncommon with a single copy, but carriers have on average more freckles and sun sensitivity. Two carriers can have a red-haired child."
+    },
+    {
+     "min": 0,
+     "value": "no main red-hair variant",
+     "evidence": "moderate",
+     "text": "None of the five main MC1R red-hair variants: red hair is unlikely. Weaker MC1R variants and other genes also shape hair and skin colour."
+    }
+   ],
+   "population": "These variants are much rarer in the Middle East than in North-Western Europe: in gnomAD v4.1 Middle Eastern samples R151C 0.009, R160W 0.017, R142H 0.013, D294H 0.002, D84E 0.0005 (European R151C 0.09, R160W 0.08).",
+   "limitations": [
+    "Weaker MC1R \"r\" variants (V60L, V92M, R163Q), the N29insA frameshift and rare MC1R variants are not counted here; their genotypes are listed in the Advanced pigmentation panel.",
+    "Skin-cancer risk depends far more on sun exposure than on these genotypes alone."
+   ],
+   "sources": [
+    {
+     "name": "Valverde et al. 1995, Nat Genet",
+     "pmid": "7581459",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/7581459/"
+    },
+    {
+     "name": "Morgan et al. 2018, Nat Commun",
+     "pmid": "30531825",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/30531825/"
+    }
+   ]
+  },
+  {
+   "key": "actn3",
+   "label": "Alpha-actinin-3 in fast muscle fibres (ACTN3 R577X)",
+   "category": "fitness",
+   "evidence": "strong",
+   "model": "count",
+   "variants": [
+    {
+     "rsid": "rs1815739",
+     "gene": "ACTN3",
+     "chrom": "11",
+     "pos": 66560624,
+     "ref": "C",
+     "alt": "T",
+     "effect": "T",
+     "name": "c.1729C>T (p.Arg577Ter, R577X)",
+     "freq": {
+      "all": 0.439,
+      "mid": 0.461,
+      "mid_an": 6062,
+      "nfe": 0.441,
+      "afr": 0.164,
+      "eas": 0.484,
+      "sas": 0.573,
+      "amr": 0.624,
+      "asj": 0.45,
+      "fin": 0.322
+     }
+    }
+   ],
+   "about": "Alpha-actinin-3 is a structural protein of fast-twitch muscle fibres. The 577X allele stops it being made; with two copies (XX) the protein is absent, which is harmless because alpha-actinin-2 compensates.",
+   "outcomes": [
+    {
+     "min": 2,
+     "value": "no alpha-actinin-3 (XX)",
+     "text": "XX: your fast muscle fibres make no alpha-actinin-3. This is common and harmless."
+    },
+    {
+     "min": 1,
+     "value": "alpha-actinin-3 present (RX)",
+     "text": "RX: one working copy; alpha-actinin-3 is made in fast muscle fibres."
+    },
+    {
+     "min": 0,
+     "value": "alpha-actinin-3 present (RR)",
+     "text": "RR: two working copies; alpha-actinin-3 is made in fast muscle fibres."
+    }
+   ],
+   "population": "The X allele frequency is 0.46 in gnomAD v4.1 Middle Eastern samples (about 1 person in 5 is XX), 0.44 in Europeans and 0.16 in Africans.",
+   "limitations": [],
+   "sources": [
+    {
+     "name": "North et al. 1999, Nat Genet",
+     "pmid": "10192379",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/10192379/"
+    }
+   ]
+  },
+  {
+   "key": "muscle_performance",
+   "label": "Sprint/power vs endurance tendency (ACTN3)",
+   "category": "fitness",
+   "evidence": "weak",
+   "model": "count",
+   "variants": [
+    {
+     "rsid": "rs1815739",
+     "gene": "ACTN3",
+     "chrom": "11",
+     "pos": 66560624,
+     "ref": "C",
+     "alt": "T",
+     "effect": "T",
+     "name": "c.1729C>T (p.Arg577Ter, R577X)",
+     "freq": {
+      "all": 0.439,
+      "mid": 0.461,
+      "mid_an": 6062,
+      "nfe": 0.441,
+      "afr": 0.164,
+      "eas": 0.484,
+      "sas": 0.573,
+      "amr": 0.624,
+      "asj": 0.45,
+      "fin": 0.322
+     }
+    }
+   ],
+   "about": "Studies of elite athletes found RR slightly more often among sprinters and XX among some endurance athletes. Weak evidence: it does not predict an individual's ability or which sport suits you.",
+   "outcomes": [
+    {
+     "min": 2,
+     "value": "endurance-leaning genotype (weak)",
+     "text": "Weak association: XX is slightly over-represented among some elite endurance athletes and under-represented among elite sprinters. Training matters far more."
+    },
+    {
+     "min": 1,
+     "value": "mixed genotype (weak)",
+     "text": "Weak association: RX is the most common genotype and is not linked to either sprint or endurance."
+    },
+    {
+     "min": 0,
+     "value": "power-leaning genotype (weak)",
+     "text": "Weak association: RR is slightly over-represented among elite sprint and power athletes, but a meta-analysis found no significant overall link with sport performance (OR 1.03, 95% CI 0.92-1.15) and only a small one for power events (OR 1.21, 95% CI 1.03-1.42). Training matters far more."
+    }
+   ],
+   "population": "See the alpha-actinin-3 result for frequencies.",
+   "limitations": [
+    "Effects found in elite athletes do not translate into predictions for individuals."
+   ],
+   "sources": [
+    {
+     "name": "Yang et al. 2003, Am J Hum Genet",
+     "pmid": "12879365",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/12879365/"
+    },
+    {
+     "name": "Ma et al. 2013, PLoS One",
+     "pmid": "23358679",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/23358679/"
+    }
+   ]
+  },
+  {
+   "key": "bitter_taste",
+   "label": "Bitter taste sensitivity (TAS2R38, PTC/PROP)",
+   "category": "senses",
+   "evidence": "strong",
+   "model": "haplotype",
+   "variants": [
+    {
+     "rsid": "rs713598",
+     "gene": "TAS2R38",
+     "chrom": "7",
+     "pos": 141973545,
+     "ref": "C",
+     "alt": "G",
+     "effect": "G",
+     "name": "c.145G>C (p.Ala49Pro)",
+     "note": "Gene on the minus strand; + strand G = Pro49 (taster).",
+     "freq": {
+      "all": 0.419,
+      "mid": 0.45,
+      "mid_an": 6060,
+      "nfe": 0.403,
+      "afr": 0.479,
+      "eas": 0.617,
+      "sas": 0.347,
+      "amr": 0.648,
+      "asj": 0.464,
+      "fin": 0.354
+     }
+    },
+    {
+     "rsid": "rs1726866",
+     "gene": "TAS2R38",
+     "chrom": "7",
+     "pos": 141972905,
+     "ref": "G",
+     "alt": "A",
+     "effect": "G",
+     "name": "c.785C>T (p.Ala262Val)",
+     "note": "The reference carries Ala262 (taster form); + strand A = Val262.",
+     "freq": {
+      "all": 0.533,
+      "mid": 0.517,
+      "mid_an": 6060,
+      "nfe": 0.553,
+      "afr": 0.323,
+      "eas": 0.383,
+      "sas": 0.634,
+      "amr": 0.324,
+      "asj": 0.495,
+      "fin": 0.621
+     }
+    },
+    {
+     "rsid": "rs10246939",
+     "gene": "TAS2R38",
+     "chrom": "7",
+     "pos": 141972804,
+     "ref": "T",
+     "alt": "C",
+     "effect": "C",
+     "name": "c.886A>G (p.Ile296Val)",
+     "note": "+ strand C = Val296 (taster).",
+     "freq": {
+      "all": 0.457,
+      "mid": 0.474,
+      "mid_an": 6062,
+      "nfe": 0.447,
+      "afr": 0.487,
+      "eas": 0.617,
+      "sas": 0.366,
+      "amr": 0.665,
+      "asj": 0.505,
+      "fin": 0.379
+     }
+    }
+   ],
+   "about": "TAS2R38 is a bitter-taste receptor for PTC and PROP (and related compounds in cabbage-family vegetables). Three amino acids define the taster haplotype PAV and the non-taster haplotype AVI.",
+   "haplotypes": {
+    "PAV": {
+     "alleles": [
+      1,
+      0,
+      1
+     ],
+     "class": "PAV",
+     "prior": 0.45,
+     "note": "taster"
+    },
+    "AVI": {
+     "alleles": [
+      0,
+      1,
+      0
+     ],
+     "class": "AVI",
+     "prior": 0.51,
+     "note": "non-taster"
+    },
+    "AAV": {
+     "alleles": [
+      0,
+      0,
+      1
+     ],
+     "class": "rare",
+     "prior": 0.024,
+     "note": "intermediate"
+    },
+    "AAI": {
+     "alleles": [
+      0,
+      0,
+      0
+     ],
+     "class": "rare",
+     "prior": 0.005,
+     "note": "rare (reference genome haplotype)"
+    },
+    "PVI": {
+     "alleles": [
+      1,
+      1,
+      0
+     ],
+     "class": "rare",
+     "prior": 0.002,
+     "note": "rare"
+    },
+    "PAI": {
+     "alleles": [
+      1,
+      0,
+      0
+     ],
+     "class": "rare",
+     "prior": 0.001,
+     "note": "rare"
+    },
+    "PVV": {
+     "alleles": [
+      1,
+      1,
+      1
+     ],
+     "class": "rare",
+     "prior": 0.001,
+     "note": "rare"
+    },
+    "AVV": {
+     "alleles": [
+      0,
+      1,
+      1
+     ],
+     "class": "rare",
+     "prior": 0.001,
+     "note": "rare"
+    }
+   },
+   "pairs": {
+    "PAV+PAV": "strong taster",
+    "AVI+PAV": "taster",
+    "PAV+rare": "taster",
+    "AVI+AVI": "non-taster",
+    "AVI+rare": "uncertain (rare haplotype)",
+    "rare+rare": "uncertain (rare haplotype)"
+   },
+   "outcomes": [
+    {
+     "value": "strong taster",
+     "text": "Two PAV (taster) copies: PTC and PROP taste strongly bitter, and you are more likely to notice bitterness in broccoli, cabbage, rocket and similar foods."
+    },
+    {
+     "value": "taster",
+     "text": "One PAV (taster) copy: you most likely taste PTC and PROP as bitter, usually less intensely than people with two PAV copies."
+    },
+    {
+     "value": "non-taster",
+     "text": "Two AVI (non-taster) copies: PTC and PROP taste weak or of nothing to most people with this combination."
+    },
+    {
+     "value": "uncertain (rare haplotype)",
+     "text": "You carry a rare TAS2R38 haplotype (such as AAV or AAI) whose effect on bitter taste is intermediate or not well characterised."
+    }
+   ],
+   "population": "From gnomAD v4.1 Middle Eastern allele frequencies, PAV is about 0.45 and AVI about 0.51 of haplotypes, so roughly one person in four is a non-taster (AVI/AVI).",
+   "limitations": [
+    "The haplotypes explain most but not all of the variation in PTC sensitivity; liking or disliking vegetables depends on much more than one receptor.",
+    "Haplotype priors are approximations derived from allele frequencies."
+   ],
+   "sources": [
+    {
+     "name": "Kim et al. 2003, Science",
+     "pmid": "12595690",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/12595690/"
+    },
+    {
+     "name": "Bufe et al. 2005, Curr Biol",
+     "pmid": "15723792",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/15723792/"
+    },
+    {
+     "name": "Wooding et al. 2004, Am J Hum Genet",
+     "pmid": "14997422",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/14997422/"
+    }
+   ]
+  },
+  {
+   "key": "eye_colour",
+   "label": "Eye colour: the main blue/brown variant (HERC2)",
+   "category": "appearance",
+   "evidence": "strong",
+   "model": "count",
+   "variants": [
+    {
+     "rsid": "rs12913832",
+     "gene": "HERC2",
+     "chrom": "15",
+     "pos": 28120472,
+     "ref": "A",
+     "alt": "G",
+     "effect": "G",
+     "name": "HERC2 intron 86 A>G (OCA2 enhancer)",
+     "freq": {
+      "all": 0.487,
+      "mid": 0.211,
+      "mid_an": 294,
+      "nfe": 0.764,
+      "afr": 0.126,
+      "eas": 0.00174,
+      "sas": 0.091,
+      "amr": 0.243,
+      "asj": 0.572,
+      "fin": 0.885
+     }
+    }
+   ],
+   "about": "This single variant in HERC2 lowers OCA2 pigment-gene activity in the iris and is the strongest single genetic factor for blue versus brown eyes. This is a statement about one variant, not a full eye-colour prediction.",
+   "outcomes": [
+    {
+     "min": 2,
+     "value": "GG: light (blue/green/grey) eyes likely",
+     "text": "GG is the genotype carried by most blue-eyed people; most people with it have blue, grey or green eyes, though some have light brown eyes because other genes modify the effect."
+    },
+    {
+     "min": 1,
+     "value": "AG: brown or intermediate eyes likely",
+     "text": "AG: most people with this genotype have brown, hazel or green eyes; blue eyes are uncommon."
+    },
+    {
+     "min": 0,
+     "value": "AA: brown eyes likely",
+     "text": "AA: most people with this genotype have brown eyes; hazel or green eyes are less common and blue eyes rare."
+    }
+   ],
+   "population": "The blue-associated G allele has frequency 0.76 in Europeans, 0.21 in gnomAD v4.1 Middle Eastern samples (so about 4% are GG there), 0.13 in Africans and 0.002 in East Asians.",
+   "limitations": [
+    "Eye colour involves many genes (OCA2, SLC24A4, TYR, IRF4 and others). The validated HIrisPlex-S model is patent-protected (EP2195448) and is not re-implemented; its marker genotypes are listed in the Advanced view for use with the official tool."
+   ],
+   "sources": [
+    {
+     "name": "Eiberg et al. 2008, Hum Genet",
+     "pmid": "18172690",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/18172690/"
+    },
+    {
+     "name": "Sturm et al. 2008, Am J Hum Genet",
+     "pmid": "18252222",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/18252222/"
+    },
+    {
+     "name": "Walsh et al. 2011, Forensic Sci Int Genet (IrisPlex)",
+     "pmid": "20457092",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/20457092/"
+    },
+    {
+     "name": "Chaitanya et al. 2018, Forensic Sci Int Genet (HIrisPlex-S)",
+     "pmid": "29753263",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/29753263/"
+    }
+   ]
+  },
+  {
+   "key": "abo",
+   "label": "ABO blood group",
+   "category": "blood",
+   "evidence": "strong",
+   "model": "haplotype",
+   "variants": [
+    {
+     "rsid": "rs8176719",
+     "gene": "ABO",
+     "chrom": "9",
+     "pos": 133257521,
+     "ref": "T",
+     "alt": "TC",
+     "effect": "T",
+     "name": "c.261delG (O1 alleles); ALT TC = the intact (A/B) sequence",
+     "note": "GRCh38 itself carries the O-defining deletion, so the normalised VCF record is the insertion T>TC: REF = O (c.261delG), ALT = functional A/B sequence.",
+     "freq": {
+      "all": 0.358,
+      "mid": 0.385,
+      "mid_an": 6046,
+      "nfe": 0.35,
+      "afr": 0.303,
+      "eas": 0.423,
+      "sas": 0.455,
+      "amr": 0.238,
+      "asj": 0.419,
+      "fin": 0.465
+     }
+    },
+    {
+     "rsid": "rs8176746",
+     "gene": "ABO",
+     "chrom": "9",
+     "pos": 133255935,
+     "ref": "G",
+     "alt": "T",
+     "effect": "T",
+     "name": "c.796C>A (p.Leu266Met), B-defining",
+     "freq": {
+      "all": 0.0918,
+      "mid": 0.146,
+      "mid_an": 6060,
+      "nfe": 0.0687,
+      "afr": 0.162,
+      "eas": 0.18,
+      "sas": 0.259,
+      "amr": 0.0602,
+      "asj": 0.126,
+      "fin": 0.136
+     }
+    },
+    {
+     "rsid": "rs8176747",
+     "gene": "ABO",
+     "chrom": "9",
+     "pos": 133255928,
+     "ref": "C",
+     "alt": "G",
+     "effect": "G",
+     "name": "c.803G>C (p.Gly268Ala), B-defining",
+     "freq": {
+      "all": 0.0918,
+      "mid": 0.146,
+      "mid_an": 6060,
+      "nfe": 0.0687,
+      "afr": 0.161,
+      "eas": 0.18,
+      "sas": 0.259,
+      "amr": 0.0602,
+      "asj": 0.126,
+      "fin": 0.136
+     }
+    },
+    {
+     "rsid": "rs41302905",
+     "gene": "ABO",
+     "chrom": "9",
+     "pos": 133255929,
+     "ref": "C",
+     "alt": "T",
+     "effect": "T",
+     "name": "c.802G>A (p.Gly268Arg), O2 (ABO*O.03)",
+     "freq": {
+      "all": 0.0192,
+      "mid": 0.00907,
+      "mid_an": 6062,
+      "nfe": 0.0225,
+      "afr": 0.0039,
+      "eas": 4.46e-05,
+      "sas": 0.00883,
+      "amr": 0.0131,
+      "asj": 0.00535,
+      "fin": 0.0187
+     }
+    },
+    {
+     "rsid": "rs1053878",
+     "gene": "ABO",
+     "chrom": "9",
+     "pos": 133256264,
+     "ref": "G",
+     "alt": "A",
+     "effect": "A",
+     "name": "c.467C>T (p.Pro156Leu), A2 (also A1 variant A102)",
+     "freq": {
+      "all": 0.0796,
+      "mid": 0.106,
+      "mid_an": 6060,
+      "nfe": 0.069,
+      "afr": 0.219,
+      "eas": 0.206,
+      "sas": 0.034,
+      "amr": 0.0478,
+      "asj": 0.0847,
+      "fin": 0.11
+     }
+    },
+    {
+     "rsid": "rs56392308",
+     "gene": "ABO",
+     "chrom": "9",
+     "pos": 133255669,
+     "ref": "CG",
+     "alt": "C",
+     "effect": "C",
+     "name": "c.1061delC, A2 (ABO*A2.01) frameshift",
+     "freq": {
+      "all": 0.064,
+      "mid": 0.0645,
+      "mid_an": 6032,
+      "nfe": 0.0687,
+      "afr": 0.059,
+      "eas": 9.1e-05,
+      "sas": 0.0303,
+      "amr": 0.0329,
+      "asj": 0.0697,
+      "fin": 0.105
+     }
+    }
+   ],
+   "about": "The ABO gene encodes a sugar-transferase. A and B forms differ at a few amino acids; O alleles are broken, most often by a one-letter deletion (c.261delG, O1) or by the O2 change c.802G>A.",
+   "haplotypes": {
+    "A1": {
+     "alleles": [
+      1,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "class": "A",
+     "prior": 0.124,
+     "note": "the common A allele"
+    },
+    "A2": {
+     "alleles": [
+      1,
+      0,
+      0,
+      0,
+      1,
+      1
+     ],
+     "class": "A",
+     "prior": 0.064,
+     "note": "A2 subgroup: weaker A antigen"
+    },
+    "A1(467T)": {
+     "alleles": [
+      1,
+      0,
+      0,
+      0,
+      1,
+      0
+     ],
+     "class": "A",
+     "prior": 0.042,
+     "note": "A allele with c.467T but without the A2 frameshift (A102-like)"
+    },
+    "B": {
+     "alleles": [
+      1,
+      1,
+      1,
+      0,
+      0,
+      0
+     ],
+     "class": "B",
+     "prior": 0.146,
+     "note": "the common B allele"
+    },
+    "O1": {
+     "alleles": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "class": "O",
+     "prior": 0.615,
+     "note": "c.261delG deletion"
+    },
+    "O2": {
+     "alleles": [
+      1,
+      0,
+      0,
+      1,
+      0,
+      0
+     ],
+     "class": "O",
+     "prior": 0.009,
+     "note": "c.802G>A, no deletion"
+    }
+   },
+   "pairs": {
+    "A+A": "A",
+    "A+O": "A",
+    "A+B": "AB",
+    "B+B": "B",
+    "B+O": "B",
+    "O+O": "O"
+   },
+   "outcomes": [
+    {
+     "value": "O",
+     "text": "Blood group O: both of your ABO copies are non-working O alleles."
+    },
+    {
+     "value": "A",
+     "text": "Blood group A: at least one A allele and no B allele."
+    },
+    {
+     "value": "B",
+     "text": "Blood group B: at least one B allele and no A allele."
+    },
+    {
+     "value": "AB",
+     "text": "Blood group AB: one A and one B allele."
+    }
+   ],
+   "population": "From gnomAD v4.1 Middle Eastern allele frequencies (O1 0.62, A 0.23, B 0.15, O2 0.009) the expected group shares are roughly O 39%, A 34%, B 20%, AB 7%.",
+   "limitations": [
+    "Inferred from DNA at six positions assuming the common allele structures; weak A/B subgroups, cis-AB, B(A) and the Bombay/para-Bombay types (FUT1) are not detected.",
+    "Never use a DNA-inferred blood group for transfusion; only a laboratory blood test counts."
+   ],
+   "sources": [
+    {
+     "name": "Yamamoto et al. 1990, Nature",
+     "pmid": "2333095",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/2333095/"
+    },
+    {
+     "name": "Olsson & Chester 1996, Transfusion",
+     "pmid": "8623129",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/8623129/"
+    },
+    {
+     "name": "ISBT blood group allele table: ABO (001)",
+     "url": "https://www.isbtweb.org/resource/001abo.html"
+    }
+   ]
+  },
+  {
+   "key": "rhd",
+   "label": "RhD (Rh positive / negative)",
+   "category": "blood",
+   "evidence": "strong",
+   "model": "rhd",
+   "region": {
+    "chrom": "1",
+    "start": 25272393,
+    "end": 25330445
+   },
+   "about": "Most RhD-negative people of European or Middle Eastern ancestry lack the whole RHD gene on both chromosomes: a ~60 kb deletion between two near-identical 9 kb \"Rhesus boxes\".",
+   "not_assessed": "Not assessed. The common RHD deletion cannot be seen reliably in these files: its breakpoints lie inside the identical Rhesus boxes, RHD is 93-96% identical to its neighbour RHCE, and the copy-number caller works in large bins. Only a clear whole-gene deletion call would be reported. A blood test is the reliable way to know your RhD type.",
+   "population": "About 15% of people of European ancestry are RhD-negative, mostly through this deletion; it also occurs in Middle Eastern populations.",
+   "limitations": [
+    "Non-deletion D-negative alleles (e.g. RHD pseudogene, RHD-CE-D hybrids) and weak/partial D types cannot be assessed here."
+   ],
+   "sources": [
+    {
+     "name": "Wagner & Flegel 2000, Blood",
+     "pmid": "10845894",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/10845894/"
+    }
+   ]
+  },
+  {
+   "key": "cilantro",
+   "label": "Cilantro (coriander) tastes soapy",
+   "category": "senses",
+   "evidence": "weak",
+   "model": "count",
+   "variants": [
+    {
+     "rsid": "rs72921001",
+     "gene": "OR6A2 region",
+     "chrom": "11",
+     "pos": 6868417,
+     "ref": "C",
+     "alt": "A",
+     "effect": "A",
+     "name": "near OR6A2 (olfactory receptor cluster)",
+     "freq": {
+      "all": 0.325,
+      "mid": 0.298,
+      "mid_an": 292,
+      "nfe": 0.38,
+      "afr": 0.204,
+      "eas": 0.288,
+      "sas": 0.411,
+      "amr": 0.335,
+      "asj": 0.365,
+      "fin": 0.379
+     }
+    }
+   ],
+   "about": "A variant near the OR6A2 smell receptor, which detects the aldehydes that give cilantro its smell. Weak evidence: it shifts the odds only slightly.",
+   "outcomes": [
+    {
+     "min": 2,
+     "value": "slightly less likely to find it soapy (weak)",
+     "text": "Weak association: each A allele lowered the odds of reporting a soapy taste by about 19% (OR 0.81) in 14,604 Europeans; you have two. Common variants explain only ~9% of this trait."
+    },
+    {
+     "min": 1,
+     "value": "about average (weak)",
+     "text": "Weak association: one A allele, which lowered the odds of a soapy taste slightly (OR 0.81 per allele). This barely predicts whether you like cilantro."
+    },
+    {
+     "min": 0,
+     "value": "slightly more likely to find it soapy (weak)",
+     "text": "Weak association: no A allele, so slightly higher odds than average of finding cilantro soapy. Common variants explain only ~9% of this trait, so this barely predicts your taste."
+    }
+   ],
+   "population": "The A allele frequency is 0.30 in gnomAD v4.1 Middle Eastern genomes and 0.38 in Europeans.",
+   "limitations": [
+    "Studied only in people of European ancestry; not replicated in Middle Eastern populations."
+   ],
+   "sources": [
+    {
+     "name": "Eriksson et al. 2012, Flavour (arXiv:1209.2096)",
+     "url": "https://arxiv.org/abs/1209.2096"
+    }
+   ]
+  },
+  {
+   "key": "photic_sneeze",
+   "label": "Photic sneeze reflex (sneezing in bright light)",
+   "category": "other",
+   "evidence": "weak",
+   "model": "count",
+   "variants": [
+    {
+     "rsid": "rs10427255",
+     "gene": "ZEB2 region",
+     "chrom": "2",
+     "pos": 145367955,
+     "ref": "C",
+     "alt": "T",
+     "effect": "C",
+     "name": "near ZEB2 (intergenic)",
+     "freq": {
+      "all": 0.548,
+      "mid": 0.605,
+      "mid_an": 294,
+      "nfe": 0.532,
+      "afr": 0.572,
+      "eas": 0.548,
+      "sas": 0.56,
+      "amr": 0.622,
+      "asj": 0.592,
+      "fin": 0.428
+     }
+    }
+   ],
+   "about": "Some people sneeze when stepping into bright light. Two GWAS (European and Chinese) found a variant near ZEB2 whose C allele raises the odds.",
+   "outcomes": [
+    {
+     "min": 2,
+     "value": "somewhat higher odds (weak)",
+     "text": "Weak association: two C alleles. Each raised the odds of photic sneezing by about 1.3-1.7 times (OR 1.32 in Europeans, 1.68 in a Chinese study), but most people with this genotype do not have the reflex."
+    },
+    {
+     "min": 1,
+     "value": "slightly higher odds (weak)",
+     "text": "Weak association: one C allele, which raised the odds of photic sneezing modestly (OR 1.32-1.68 per allele). Most people with this genotype do not have the reflex."
+    },
+    {
+     "min": 0,
+     "value": "baseline odds (weak)",
+     "text": "Weak association: no C allele, so baseline odds; plenty of people with this genotype still sneeze in bright light."
+    }
+   ],
+   "population": "The C allele frequency is 0.39 in gnomAD v4.1 Middle Eastern genomes and 0.47 in Europeans; about a quarter of people in the Chinese study reported the reflex.",
+   "limitations": [
+    "The variant explains little of the trait; a second locus in the Chinese study is not included."
+   ],
+   "sources": [
+    {
+     "name": "Eriksson et al. 2010, PLoS Genet",
+     "pmid": "20585627",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/20585627/"
+    },
+    {
+     "name": "Wang et al. 2019, Sci Rep",
+     "pmid": "30899065",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/30899065/"
+    }
+   ]
+  },
+  {
+   "key": "caffeine",
+   "label": "Caffeine clearance and coffee intake (CYP1A2, AHR)",
+   "category": "metabolism",
+   "evidence": "weak",
+   "model": "count",
+   "variants": [
+    {
+     "rsid": "rs762551",
+     "gene": "CYP1A2",
+     "chrom": "15",
+     "pos": 74749576,
+     "ref": "C",
+     "alt": "A",
+     "effect": "A",
+     "name": "CYP1A2*1F (c.-9-154C>A, \"-163C>A\"), higher inducibility",
+     "freq": {
+      "all": 0.672,
+      "mid": 0.684,
+      "mid_an": 294,
+      "nfe": 0.712,
+      "afr": 0.605,
+      "eas": 0.651,
+      "sas": 0.568,
+      "amr": 0.706,
+      "asj": 0.686,
+      "fin": 0.689
+     }
+    },
+    {
+     "rsid": "rs2472297",
+     "gene": "CYP1A1-CYP1A2",
+     "chrom": "15",
+     "pos": 74735539,
+     "ref": "C",
+     "alt": "T",
+     "effect": "T",
+     "name": "intergenic; T: faster clearance, +0.14 cups/day",
+     "freq": {
+      "all": 0.152,
+      "mid": 0.0374,
+      "mid_an": 294,
+      "nfe": 0.243,
+      "afr": 0.0417,
+      "eas": 0.000966,
+      "sas": 0.0358,
+      "amr": 0.0954,
+      "asj": 0.0792,
+      "fin": 0.249
+     }
+    },
+    {
+     "rsid": "rs4410790",
+     "gene": "AHR",
+     "chrom": "7",
+     "pos": 17244953,
+     "ref": "T",
+     "alt": "C",
+     "effect": "C",
+     "name": "near AHR; C: +0.10 cups/day",
+     "freq": {
+      "all": 0.541,
+      "mid": 0.503,
+      "mid_an": 294,
+      "nfe": 0.626,
+      "afr": 0.455,
+      "eas": 0.421,
+      "sas": 0.438,
+      "amr": 0.387,
+      "asj": 0.437,
+      "fin": 0.692
+     }
+    }
+   ],
+   "about": "Counts alleles linked to faster caffeine clearance and slightly higher habitual coffee intake (0-6). Weak evidence: each allele shifts average intake by only about a tenth of a cup per day.",
+   "outcomes": [
+    {
+     "min": 4,
+     "value": "more \"faster clearance\" alleles than average (weak)",
+     "text": "Weak association: you carry many of the alleles linked to faster caffeine clearance and slightly higher coffee intake. The effects are tiny and do not tell you how caffeine affects your sleep or heart."
+    },
+    {
+     "min": 2,
+     "value": "about average (weak)",
+     "text": "Weak association: an average number of the alleles linked to faster caffeine clearance and coffee intake. This says little about how caffeine affects you."
+    },
+    {
+     "min": 0,
+     "value": "fewer \"faster clearance\" alleles than average (weak)",
+     "text": "Weak association: few of the alleles linked to faster caffeine clearance. On average such people drink slightly less coffee; the effect is tiny."
+    }
+   ],
+   "population": "In gnomAD v4.1 Middle Eastern genomes the counted alleles have frequencies rs762551 A 0.68, rs2472297 T 0.04 and rs4410790 C 0.50, so a typical score is about 2-3.",
+   "limitations": [
+    "The \"fast/slow metabolizer\" label for rs762551 comes from small enzyme-inducibility studies (strongest in smokers); a heart-attack interaction with coffee came from a single case-control population and is not established."
+   ],
+   "sources": [
+    {
+     "name": "Sachse et al. 1999, Br J Clin Pharmacol",
+     "pmid": "10233211",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/10233211/"
+    },
+    {
+     "name": "Cornelis et al. 2006, JAMA",
+     "pmid": "16522833",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/16522833/"
+    },
+    {
+     "name": "Cornelis et al. 2011, PLoS Genet",
+     "pmid": "21490707",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/21490707/"
+    },
+    {
+     "name": "Coffee and Caffeine Genetics Consortium 2015, Mol Psychiatry",
+     "pmid": "25288136",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/25288136/"
+    }
+   ]
+  }
+ ],
+ "panels": [
+  {
+   "key": "pigmentation",
+   "label": "HIrisPlex-S pigmentation markers (genotypes only)",
+   "note": "The 41 markers of the HIrisPlex-S eye/hair/skin colour system. Genotypes are shown on the + strand for professional use with the official tool (https://hirisplex.erasmusmc.nl/); the tool counts one named allele per marker, and its allele names are not all on the + strand (A<->T, C<->G), so check the strand of each marker before entering counts. No prediction is made here because the model is patent-protected (EP2195448) and its coefficients are not openly licensed.",
+   "sources": [
+    {
+     "name": "Chaitanya et al. 2018, Forensic Sci Int Genet",
+     "pmid": "29753263",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/29753263/"
+    }
+   ],
+   "variants": [
+    {
+     "rsid": "rs312262906",
+     "gene": "MC1R",
+     "chrom": "16",
+     "pos": 89919342,
+     "ref": "C",
+     "alt": "CA",
+     "name": "c.86dupA (N29insA); dbSNP merged into rs796296176",
+     "freq": {
+      "all": 0.00333,
+      "mid": 0.0,
+      "mid_an": 6062,
+      "nfe": 0.00436,
+      "afr": 0.000706,
+      "eas": 0.0,
+      "sas": 0.0,
+      "amr": 0.000417,
+      "asj": 0.0,
+      "fin": 0.000332
+     }
+    },
+    {
+     "rsid": "rs11547464",
+     "gene": "MC1R",
+     "chrom": "16",
+     "pos": 89919683,
+     "ref": "G",
+     "alt": "A",
+     "name": "R142H",
+     "freq": {
+      "all": 0.00629,
+      "mid": 0.013,
+      "mid_an": 6060,
+      "nfe": 0.00719,
+      "afr": 0.00119,
+      "eas": 4.46e-05,
+      "sas": 0.000242,
+      "amr": 0.00673,
+      "asj": 0.0177,
+      "fin": 0.00111
+     }
+    },
+    {
+     "rsid": "rs885479",
+     "gene": "MC1R",
+     "chrom": "16",
+     "pos": 89919746,
+     "ref": "G",
+     "alt": "A",
+     "name": "R163Q",
+     "freq": {
+      "all": 0.0824,
+      "mid": 0.016,
+      "mid_an": 6062,
+      "nfe": 0.0476,
+      "afr": 0.0151,
+      "eas": 0.709,
+      "sas": 0.0441,
+      "amr": 0.34,
+      "asj": 0.0341,
+      "fin": 0.217
+     }
+    },
+    {
+     "rsid": "rs1805008",
+     "gene": "MC1R",
+     "chrom": "16",
+     "pos": 89919736,
+     "ref": "C",
+     "alt": "T",
+     "name": "R160W",
+     "freq": {
+      "all": 0.0685,
+      "mid": 0.0173,
+      "mid_an": 6054,
+      "nfe": 0.0839,
+      "afr": 0.0121,
+      "eas": 2.23e-05,
+      "sas": 0.00605,
+      "amr": 0.00962,
+      "asj": 0.0567,
+      "fin": 0.0652
+     }
+    },
+    {
+     "rsid": "rs1805005",
+     "gene": "MC1R",
+     "chrom": "16",
+     "pos": 89919436,
+     "ref": "G",
+     "alt": "T",
+     "name": "V60L",
+     "freq": {
+      "all": 0.106,
+      "mid": 0.102,
+      "mid_an": 6062,
+      "nfe": 0.122,
+      "afr": 0.0195,
+      "eas": 0.000201,
+      "sas": 0.0123,
+      "amr": 0.0701,
+      "asj": 0.294,
+      "fin": 0.0581
+     }
+    },
+    {
+     "rsid": "rs1805006",
+     "gene": "MC1R",
+     "chrom": "16",
+     "pos": 89919510,
+     "ref": "C",
+     "alt": "A",
+     "name": "D84E",
+     "freq": {
+      "all": 0.00948,
+      "mid": 0.000495,
+      "mid_an": 6058,
+      "nfe": 0.0121,
+      "afr": 0.00184,
+      "eas": 0.0,
+      "sas": 0.000121,
+      "amr": 0.00202,
+      "asj": 0.00179,
+      "fin": 0.00205
+     }
+    },
+    {
+     "rsid": "rs1805007",
+     "gene": "MC1R",
+     "chrom": "16",
+     "pos": 89919709,
+     "ref": "C",
+     "alt": "T",
+     "name": "R151C",
+     "freq": {
+      "all": 0.0749,
+      "mid": 0.00874,
+      "mid_an": 6062,
+      "nfe": 0.0918,
+      "afr": 0.0131,
+      "eas": 0.000735,
+      "sas": 0.00404,
+      "amr": 0.0126,
+      "asj": 0.0685,
+      "fin": 0.0671
+     }
+    },
+    {
+     "rsid": "rs1805009",
+     "gene": "MC1R",
+     "chrom": "16",
+     "pos": 89920138,
+     "ref": "G",
+     "alt": "C",
+     "name": "D294H",
+     "freq": {
+      "all": 0.0181,
+      "mid": 0.00231,
+      "mid_an": 6062,
+      "nfe": 0.0228,
+      "afr": 0.00352,
+      "eas": 0.0,
+      "sas": 4.39e-05,
+      "amr": 0.00848,
+      "asj": 0.00209,
+      "fin": 0.00219
+     }
+    },
+    {
+     "rsid": "rs201326893",
+     "gene": "MC1R",
+     "chrom": "16",
+     "pos": 89919714,
+     "ref": "C",
+     "alt": "A",
+     "name": "Y152*",
+     "freq": {
+      "all": 0.00054,
+      "mid": 0.00247,
+      "mid_an": 6062,
+      "nfe": 0.000334,
+      "afr": 4e-05,
+      "eas": 0.0,
+      "sas": 0.0,
+      "amr": 0.000516,
+      "asj": 0.0109,
+      "fin": 5.3e-05
+     }
+    },
+    {
+     "rsid": "rs2228479",
+     "gene": "MC1R",
+     "chrom": "16",
+     "pos": 89919532,
+     "ref": "G",
+     "alt": "A",
+     "name": "V92M",
+     "freq": {
+      "all": 0.0851,
+      "mid": 0.0165,
+      "mid_an": 6060,
+      "nfe": 0.0936,
+      "afr": 0.0142,
+      "eas": 0.19,
+      "sas": 0.0253,
+      "amr": 0.0431,
+      "asj": 0.06,
+      "fin": 0.0716
+     }
+    },
+    {
+     "rsid": "rs1110400",
+     "gene": "MC1R",
+     "chrom": "16",
+     "pos": 89919722,
+     "ref": "T",
+     "alt": "C",
+     "name": "I155T",
+     "freq": {
+      "all": 0.0094,
+      "mid": 0.000825,
+      "mid_an": 6062,
+      "nfe": 0.0115,
+      "afr": 0.002,
+      "eas": 0.0,
+      "sas": 0.000461,
+      "amr": 0.00515,
+      "asj": 0.00872,
+      "fin": 0.0025
+     }
+    },
+    {
+     "rsid": "rs28777",
+     "gene": "SLC45A2",
+     "chrom": "5",
+     "pos": 33958854,
+     "ref": "C",
+     "alt": "A",
+     "freq": {
+      "all": 0.688,
+      "mid": 0.622,
+      "mid_an": 294,
+      "nfe": 0.969,
+      "afr": 0.284,
+      "eas": 0.123,
+      "sas": 0.243,
+      "amr": 0.589,
+      "asj": 0.933,
+      "fin": 0.985
+     }
+    },
+    {
+     "rsid": "rs16891982",
+     "gene": "SLC45A2",
+     "chrom": "5",
+     "pos": 33951588,
+     "ref": "C",
+     "alt": "G",
+     "name": "L374F",
+     "freq": {
+      "all": 0.824,
+      "mid": 0.395,
+      "mid_an": 6060,
+      "nfe": 0.969,
+      "afr": 0.148,
+      "eas": 0.00183,
+      "sas": 0.103,
+      "amr": 0.44,
+      "asj": 0.911,
+      "fin": 0.982
+     }
+    },
+    {
+     "rsid": "rs12821256",
+     "gene": "KITLG",
+     "chrom": "12",
+     "pos": 88934558,
+     "ref": "T",
+     "alt": "C",
+     "freq": {
+      "all": 0.0685,
+      "mid": 0.017,
+      "mid_an": 294,
+      "nfe": 0.109,
+      "afr": 0.018,
+      "eas": 0.000389,
+      "sas": 0.0147,
+      "amr": 0.0285,
+      "asj": 0.0176,
+      "fin": 0.147
+     }
+    },
+    {
+     "rsid": "rs4959270",
+     "gene": "EXOC2",
+     "chrom": "6",
+     "pos": 457748,
+     "ref": "C",
+     "alt": "A",
+     "freq": {
+      "all": 0.41,
+      "mid": 0.401,
+      "mid_an": 294,
+      "nfe": 0.488,
+      "afr": 0.259,
+      "eas": 0.338,
+      "sas": 0.288,
+      "amr": 0.485,
+      "asj": 0.468,
+      "fin": 0.469
+     }
+    },
+    {
+     "rsid": "rs12203592",
+     "gene": "IRF4",
+     "chrom": "6",
+     "pos": 396321,
+     "ref": "C",
+     "alt": "T",
+     "freq": {
+      "all": 0.1,
+      "mid": 0.0442,
+      "mid_an": 294,
+      "nfe": 0.168,
+      "afr": 0.0328,
+      "eas": 0.000578,
+      "sas": 0.00973,
+      "amr": 0.0779,
+      "asj": 0.212,
+      "fin": 0.026
+     }
+    },
+    {
+     "rsid": "rs1042602",
+     "gene": "TYR",
+     "chrom": "11",
+     "pos": 89178528,
+     "ref": "C",
+     "alt": "A",
+     "name": "S192Y",
+     "freq": {
+      "all": 0.314,
+      "mid": 0.327,
+      "mid_an": 6060,
+      "nfe": 0.367,
+      "afr": 0.0596,
+      "eas": 0.00109,
+      "sas": 0.113,
+      "amr": 0.23,
+      "asj": 0.449,
+      "fin": 0.182
+     }
+    },
+    {
+     "rsid": "rs1800407",
+     "gene": "OCA2",
+     "chrom": "15",
+     "pos": 27985172,
+     "ref": "C",
+     "alt": "T",
+     "name": "R419Q",
+     "freq": {
+      "all": 0.068,
+      "mid": 0.0333,
+      "mid_an": 6062,
+      "nfe": 0.0797,
+      "afr": 0.0127,
+      "eas": 0.00049,
+      "sas": 0.0313,
+      "amr": 0.0511,
+      "asj": 0.0496,
+      "fin": 0.0433
+     }
+    },
+    {
+     "rsid": "rs2402130",
+     "gene": "SLC24A4",
+     "chrom": "14",
+     "pos": 92334859,
+     "ref": "G",
+     "alt": "A",
+     "freq": {
+      "all": 0.718,
+      "mid": 0.738,
+      "mid_an": 294,
+      "nfe": 0.803,
+      "afr": 0.46,
+      "eas": 0.933,
+      "sas": 0.849,
+      "amr": 0.789,
+      "asj": 0.819,
+      "fin": 0.861
+     }
+    },
+    {
+     "rsid": "rs12913832",
+     "gene": "HERC2",
+     "chrom": "15",
+     "pos": 28120472,
+     "ref": "A",
+     "alt": "G",
+     "freq": {
+      "all": 0.487,
+      "mid": 0.211,
+      "mid_an": 294,
+      "nfe": 0.764,
+      "afr": 0.126,
+      "eas": 0.00174,
+      "sas": 0.091,
+      "amr": 0.243,
+      "asj": 0.572,
+      "fin": 0.885
+     }
+    },
+    {
+     "rsid": "rs2378249",
+     "gene": "PIGU",
+     "chrom": "20",
+     "pos": 34630286,
+     "ref": "G",
+     "alt": "A",
+     "freq": {
+      "all": 0.847,
+      "mid": 0.884,
+      "mid_an": 294,
+      "nfe": 0.841,
+      "afr": 0.837,
+      "eas": 0.82,
+      "sas": 0.671,
+      "amr": 0.916,
+      "asj": 0.92,
+      "fin": 0.884
+     }
+    },
+    {
+     "rsid": "rs12896399",
+     "gene": "SLC24A4",
+     "chrom": "14",
+     "pos": 92307319,
+     "ref": "G",
+     "alt": "T",
+     "freq": {
+      "all": 0.318,
+      "mid": 0.231,
+      "mid_an": 294,
+      "nfe": 0.441,
+      "afr": 0.0834,
+      "eas": 0.345,
+      "sas": 0.304,
+      "amr": 0.288,
+      "asj": 0.352,
+      "fin": 0.46
+     }
+    },
+    {
+     "rsid": "rs1393350",
+     "gene": "TYR",
+     "chrom": "11",
+     "pos": 89277878,
+     "ref": "G",
+     "alt": "A",
+     "freq": {
+      "all": 0.169,
+      "mid": 0.195,
+      "mid_an": 292,
+      "nfe": 0.266,
+      "afr": 0.0467,
+      "eas": 0.00215,
+      "sas": 0.0629,
+      "amr": 0.153,
+      "asj": 0.232,
+      "fin": 0.156
+     }
+    },
+    {
+     "rsid": "rs683",
+     "gene": "TYRP1",
+     "chrom": "9",
+     "pos": 12709305,
+     "ref": "C",
+     "alt": "A",
+     "freq": {
+      "all": 0.559,
+      "mid": 0.436,
+      "mid_an": 3644,
+      "nfe": 0.66,
+      "afr": 0.189,
+      "eas": 0.00487,
+      "sas": 0.263,
+      "amr": 0.423,
+      "asj": 0.555,
+      "fin": 0.705
+     }
+    },
+    {
+     "rsid": "rs3114908",
+     "gene": "ANKRD11",
+     "chrom": "16",
+     "pos": 89317317,
+     "ref": "T",
+     "alt": "C",
+     "freq": {
+      "all": 0.677,
+      "mid": 0.782,
+      "mid_an": 294,
+      "nfe": 0.665,
+      "afr": 0.673,
+      "eas": 0.735,
+      "sas": 0.686,
+      "amr": 0.684,
+      "asj": 0.722,
+      "fin": 0.704
+     }
+    },
+    {
+     "rsid": "rs1800414",
+     "gene": "OCA2",
+     "chrom": "15",
+     "pos": 27951891,
+     "ref": "T",
+     "alt": "C",
+     "name": "H615R",
+     "freq": {
+      "all": 0.0175,
+      "mid": 0.00231,
+      "mid_an": 6054,
+      "nfe": 0.000193,
+      "afr": 0.00115,
+      "eas": 0.582,
+      "sas": 0.00419,
+      "amr": 0.00108,
+      "asj": 0.00108,
+      "fin": 1.56e-05
+     }
+    },
+    {
+     "rsid": "rs10756819",
+     "gene": "BNC2",
+     "chrom": "9",
+     "pos": 16858086,
+     "ref": "G",
+     "alt": "A",
+     "freq": {
+      "all": 0.506,
+      "mid": 0.571,
+      "mid_an": 294,
+      "nfe": 0.661,
+      "afr": 0.16,
+      "eas": 0.542,
+      "sas": 0.562,
+      "amr": 0.567,
+      "asj": 0.617,
+      "fin": 0.68
+     }
+    },
+    {
+     "rsid": "rs2238289",
+     "gene": "HERC2",
+     "chrom": "15",
+     "pos": 28208069,
+     "ref": "A",
+     "alt": "G",
+     "freq": {
+      "all": 0.322,
+      "mid": 0.306,
+      "mid_an": 294,
+      "nfe": 0.133,
+      "afr": 0.632,
+      "eas": 0.725,
+      "sas": 0.436,
+      "amr": 0.372,
+      "asj": 0.231,
+      "fin": 0.0325
+     }
+    },
+    {
+     "rsid": "rs17128291",
+     "gene": "SLC24A4",
+     "chrom": "14",
+     "pos": 92416482,
+     "ref": "A",
+     "alt": "G",
+     "freq": {
+      "all": 0.111,
+      "mid": 0.112,
+      "mid_an": 294,
+      "nfe": 0.156,
+      "afr": 0.0289,
+      "eas": 0.0961,
+      "sas": 0.0728,
+      "amr": 0.119,
+      "asj": 0.163,
+      "fin": 0.142
+     }
+    },
+    {
+     "rsid": "rs6497292",
+     "gene": "HERC2",
+     "chrom": "15",
+     "pos": 28251049,
+     "ref": "A",
+     "alt": "G",
+     "freq": {
+      "all": 0.222,
+      "mid": 0.231,
+      "mid_an": 294,
+      "nfe": 0.0576,
+      "afr": 0.555,
+      "eas": 0.426,
+      "sas": 0.232,
+      "amr": 0.145,
+      "asj": 0.0945,
+      "fin": 0.0134
+     }
+    },
+    {
+     "rsid": "rs1129038",
+     "gene": "HERC2",
+     "chrom": "15",
+     "pos": 28111713,
+     "ref": "C",
+     "alt": "T",
+     "freq": {
+      "all": 0.65,
+      "mid": 0.19,
+      "mid_an": 5784,
+      "nfe": 0.77,
+      "afr": 0.114,
+      "eas": 0.000807,
+      "sas": 0.101,
+      "amr": 0.195,
+      "asj": 0.585,
+      "fin": 0.876
+     }
+    },
+    {
+     "rsid": "rs1667394",
+     "gene": "HERC2",
+     "chrom": "15",
+     "pos": 28285036,
+     "ref": "C",
+     "alt": "T",
+     "freq": {
+      "all": 0.602,
+      "mid": 0.466,
+      "mid_an": 294,
+      "nfe": 0.84,
+      "afr": 0.188,
+      "eas": 0.255,
+      "sas": 0.375,
+      "amr": 0.559,
+      "asj": 0.734,
+      "fin": 0.967
+     }
+    },
+    {
+     "rsid": "rs1126809",
+     "gene": "TYR",
+     "chrom": "11",
+     "pos": 89284793,
+     "ref": "G",
+     "alt": "A",
+     "name": "R402Q",
+     "freq": {
+      "all": 0.246,
+      "mid": 0.193,
+      "mid_an": 6038,
+      "nfe": 0.294,
+      "afr": 0.0459,
+      "eas": 0.000402,
+      "sas": 0.0683,
+      "amr": 0.119,
+      "asj": 0.242,
+      "fin": 0.167
+     }
+    },
+    {
+     "rsid": "rs1470608",
+     "gene": "OCA2",
+     "chrom": "15",
+     "pos": 28042975,
+     "ref": "G",
+     "alt": "T",
+     "freq": {
+      "all": 0.391,
+      "mid": 0.405,
+      "mid_an": 294,
+      "nfe": 0.143,
+      "afr": 0.833,
+      "eas": 0.887,
+      "sas": 0.395,
+      "amr": 0.348,
+      "asj": 0.208,
+      "fin": 0.152
+     }
+    },
+    {
+     "rsid": "rs1426654",
+     "gene": "SLC24A5",
+     "chrom": "15",
+     "pos": 48134287,
+     "ref": "A",
+     "alt": "G",
+     "name": "T111A (REF A = Thr111)",
+     "freq": {
+      "all": 0.101,
+      "mid": 0.0328,
+      "mid_an": 6058,
+      "nfe": 0.00214,
+      "afr": 0.812,
+      "eas": 0.993,
+      "sas": 0.197,
+      "amr": 0.457,
+      "asj": 0.00368,
+      "fin": 0.0116
+     }
+    },
+    {
+     "rsid": "rs6119471",
+     "gene": "ASIP",
+     "chrom": "20",
+     "pos": 34197406,
+     "ref": "C",
+     "alt": "G",
+     "freq": {
+      "all": 0.165,
+      "mid": 0.0442,
+      "mid_an": 294,
+      "nfe": 0.00175,
+      "afr": 0.572,
+      "eas": 0.0,
+      "sas": 0.00269,
+      "amr": 0.067,
+      "asj": 0.00432,
+      "fin": 0.0
+     }
+    },
+    {
+     "rsid": "rs1545397",
+     "gene": "OCA2",
+     "chrom": "15",
+     "pos": 27942626,
+     "ref": "A",
+     "alt": "T",
+     "freq": {
+      "all": 0.107,
+      "mid": 0.0612,
+      "mid_an": 294,
+      "nfe": 0.0655,
+      "afr": 0.0296,
+      "eas": 0.882,
+      "sas": 0.136,
+      "amr": 0.229,
+      "asj": 0.102,
+      "fin": 0.118
+     }
+    },
+    {
+     "rsid": "rs6059655",
+     "gene": "RALY",
+     "chrom": "20",
+     "pos": 34077942,
+     "ref": "A",
+     "alt": "G",
+     "freq": {
+      "all": 0.956,
+      "mid": 0.983,
+      "mid_an": 294,
+      "nfe": 0.921,
+      "afr": 0.985,
+      "eas": 1.0,
+      "sas": 0.99,
+      "amr": 0.975,
+      "asj": 0.976,
+      "fin": 0.98
+     }
+    },
+    {
+     "rsid": "rs12441727",
+     "gene": "OCA2",
+     "chrom": "15",
+     "pos": 28026629,
+     "ref": "G",
+     "alt": "A",
+     "freq": {
+      "all": 0.106,
+      "mid": 0.245,
+      "mid_an": 294,
+      "nfe": 0.109,
+      "afr": 0.0263,
+      "eas": 0.22,
+      "sas": 0.219,
+      "amr": 0.208,
+      "asj": 0.118,
+      "fin": 0.127
+     }
+    },
+    {
+     "rsid": "rs3212355",
+     "gene": "MC1R",
+     "chrom": "16",
+     "pos": 89917970,
+     "ref": "C",
+     "alt": "T",
+     "freq": {
+      "all": 0.016,
+      "mid": 0.00806,
+      "mid_an": 744,
+      "nfe": 0.000123,
+      "afr": 0.076,
+      "eas": 0.0,
+      "sas": 0.000183,
+      "amr": 0.00729,
+      "asj": 0.0,
+      "fin": 0.0
+     }
+    },
+    {
+     "rsid": "rs8051733",
+     "gene": "DEF8",
+     "chrom": "16",
+     "pos": 89957798,
+     "ref": "A",
+     "alt": "G",
+     "freq": {
+      "all": 0.311,
+      "mid": 0.284,
+      "mid_an": 3122,
+      "nfe": 0.331,
+      "afr": 0.346,
+      "eas": 0.179,
+      "sas": 0.227,
+      "amr": 0.184,
+      "asj": 0.337,
+      "fin": 0.249
+     }
+    }
+   ]
+  }
+ ]
+}

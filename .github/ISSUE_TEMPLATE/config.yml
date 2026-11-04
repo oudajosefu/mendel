@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/oudajosefu/mendel/security/advisories/new
+    about: Report security problems privately, never in a public issue.
+  - name: Ask a question or share an idea
+    url: https://github.com/oudajosefu/mendel/discussions
+    about: How to use Mendel, how something works, or an idea to discuss before an issue.
+  - name: A question about my own results
+    url: https://findageneticcounselor.nsgc.org/
+    about: The maintainers cannot interpret personal results. Please ask a doctor or a genetic counsellor (this directory covers the US and Canada).

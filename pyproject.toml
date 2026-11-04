@@ -1,0 +1,55 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "mendel"
+version = "0.1.0"
+description = "Private, local-first insights from your own whole-genome sequencing data"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+authors = [{ name = "The Mendel contributors" }]
+keywords = ["genomics", "whole-genome-sequencing", "vcf", "gvcf", "pharmacogenomics", "carrier-screening",
+            "polygenic-scores", "privacy", "local-first", "bioinformatics"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Web Environment",
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+]
+dependencies = []  # standard library only; the bcftools, samtools and htslib command-line tools are installed separately
+
+[project.optional-dependencies]
+claude = ["anthropic>=2.4"]  # only for Claude in Ask AI; other AI providers use the standard library
+
+[project.scripts]
+mendel = "mendel.__main__:main"
+
+[project.urls]
+Homepage = "https://github.com/oudajosefu/mendel"
+Documentation = "https://github.com/oudajosefu/mendel/tree/main/docs"
+Issues = "https://github.com/oudajosefu/mendel/issues"
+Changelog = "https://github.com/oudajosefu/mendel/blob/main/CHANGELOG.md"
+
+[dependency-groups]
+dev = ["ruff==0.11.2"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["mendel"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+extend-exclude = ["data", "resources"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W"]
+# long lines hold prompts and tables; small named lambdas and one-letter names are the house style
+ignore = ["E501", "E731", "E741"]

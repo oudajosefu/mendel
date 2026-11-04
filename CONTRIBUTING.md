@@ -1,0 +1,94 @@
+# Contributing to Mendel
+
+Thank you for helping. Mendel is deliberately small and plain: the Python standard library plus the bcftools,
+samtools and htslib command-line tools, and a web UI in vanilla JavaScript with no build step. Contributions that
+keep it that way are the easiest to accept.
+
+## Privacy comes first
+
+* **Never commit, paste or attach real genome data**, yours or anyone else's: no VCF, gVCF, BAM or FASTQ contents,
+  genotypes, results, haplogroups, relationships, screenshots of real results, or names tied to any of these.
+  Issues, pull requests and commits are public and permanent.
+* Use synthetic data in tests, fixtures, screenshots and bug reports: the demo genome (`mendel demo`) or a few
+  hand-written VCF records.
+* `data/` (genomes and results) and `resources/` (downloaded reference data) are git-ignored. Check `git status`
+  before you commit.
+* No telemetry, and no new network calls unless they are opt-in and documented.
+* No new runtime dependencies. The optional `anthropic` SDK for Claude in Ask AI is the one exception; if you think
+  another is needed, open an issue first.
+
+## Development setup
+
+```bash
+git clone https://github.com/oudajosefu/mendel.git
+cd mendel
+python3 -m venv .venv && . .venv/bin/activate
+pip install -e .                                  # adds the mendel command
+brew install bcftools samtools htslib            # or: sudo apt-get install bcftools samtools tabix
+```
+
+The unit tests need nothing else. To run the app you also need the reference data (about 3 GB, downloaded once):
+
+```bash
+mendel setup
+mendel demo       # imports a synthetic demo couple, so you can try Mendel without a genome
+mendel serve
+```
+
+To keep your own genomes apart from a development checkout, point Mendel at other folders:
+`MENDEL_DATA=/path/to/data MENDEL_RESOURCES=/path/to/resources mendel serve`.
+
+## Checks
+
+Run these before opening a pull request. CI runs the same on Linux and macOS.
+
+```bash
+python3 -m unittest                                        # unit tests: no genomes or reference data needed
+ruff check .                                               # lint (CI uses ruff 0.11.2: uvx ruff@0.11.2 check .)
+node --check web/app.js                                    # the UI's JavaScript parses
+uv run --with anthropic python3 -B -m mendel.ai_claude     # Ask AI's loop against a scripted model, no API calls
+```
+
+Each analysis module also has a self-check that runs on the genomes you have imported after `mendel setup`, such as
+the demo couple. The checks that compare parents with their children need a real trio:
+
+```bash
+python3 -B -m mendel.health       # also: carrier, pgx, traits, haplogroups, ancestry, prs, roh, explorer, couple, ai
+```
+
+Their output can include genotypes and haplogroups of the people imported, so never paste it publicly when it comes
+from real genomes. Never run real Ask AI questions in tests: they spend the account's credit, and the scripted
+self-check covers the agent loop.
+
+## Code
+
+* Python 3.11 or newer, standard library only. Follow the style of the code around you: short functions, a
+  docstring that says what and why, and a comment wherever a rule comes from a guideline or a paper.
+* Every reported result carries an evidence grade and its limitations. Say "not found" only where the region was
+  certified as covered; otherwise say "not assessed".
+* Curated tables in `mendel/data/` cite a source for every entry and stay within their sources' licences.
+* The UI loads nothing from other sites (its Content-Security-Policy allows `'self'` only).
+* Sensitive sections (hereditary cancer, APOE, polygenic scores, relatedness and homozygosity) stay opt-in, in the UI
+  and in Ask AI.
+
+## Pull requests
+
+* Keep each pull request to one concern. For a new feature, or anything that changes consent, disclosure or medical
+  wording, open an issue first so the approach can be agreed before you build it.
+* Add or update unit tests for logic that can be tested without a genome, and say which self-checks you ran.
+* Update the README, `docs/` and the Unreleased section of `CHANGELOG.md` when behaviour changes.
+* Write commit messages with a short imperative subject and a body that explains why.
+* Work done with AI assistance is welcome, as long as you have reviewed, understood and tested every change.
+
+## Adding an AI provider
+
+A provider is one module and one entry in `ai.PROVIDERS`; see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#ask-ai).
+
+## Security and conduct
+
+Report security problems privately as described in [SECURITY.md](SECURITY.md), never in a public issue. Everyone
+taking part is expected to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+## Licence
+
+By contributing, you agree that your contributions are licensed under the [MIT License](LICENSE).
