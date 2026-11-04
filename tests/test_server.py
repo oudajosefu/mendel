@@ -6,7 +6,7 @@ import threading
 import unittest
 from http.server import ThreadingHTTPServer
 
-from mendel import api, core, server  # noqa: F401  (api registers the feature routes)
+from mendel import api, core, couple, server  # noqa: F401  (api registers the feature routes)
 
 assert 'mendel-test-data' in str(core.DATA), 'run the tests from the repository root: python3 -m unittest'
 
@@ -90,6 +90,26 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(r.status, 200)
         self.assertNotIn(key.encode(), body)
         self.assertEqual(json.loads(body)['providers']['openai']['key']['hint'], '…CRET')
+
+    @unittest.skipIf(couple.SIMULATE, 'MENDEL_SIMULATE=1 forces the simulator on')
+    def test_the_child_simulator_is_off_until_turned_on(self):
+        self.addCleanup(core.SETTINGS.unlink, missing_ok=True)
+        state = lambda: json.loads(self.request('GET', '/api/couple/simulator')[1])
+        post = lambda body: self.request('POST', '/api/couple/simulator', {'X-Mendel': '1'}, json.dumps(body))[0].status
+
+        def refused():  # no example child while off, before any genome is read
+            with self.assertRaisesRegex(KeyError, 'simulator is off'):
+                couple.examples_api(None, 'no-such-father', 'no-such-mother')
+        self.assertEqual(state(), {'on': False, 'forced': False})
+        refused()
+        self.assertEqual(post({'on': 'yes'}), 400)
+        self.assertEqual(post({'on': True}), 200)
+        self.assertEqual((state(), core.settings()), ({'on': True, 'forced': False}, {'simulator': True}))
+        self.assertEqual((post({'on': False}), state()['on']), (200, False))
+        refused()
+        for broken in ('[true]', '{"simulator": "yes"}', '{"simulator": tru'):  # only a saved true turns it on
+            core.SETTINGS.write_text(broken)
+            self.assertFalse(couple.simulator(), broken)
 
 
 if __name__ == '__main__':

@@ -6,6 +6,18 @@ All notable changes to Mendel are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The couple planner can show a few simulated example children (each one's traits, and which of each parent's two
+  copies every stretch of its chromosomes came from), labelled as examples, not predictions. They appear only once
+  you turn on its child simulator and confirm a notice about the two in-force US patents that claim generating
+  "virtual progeny". It stays off by default; the choice is saved in `data/settings.json` and needs no restart.
+
+### Changed
+
+- `MENDEL_SIMULATE=1` now turns on those example children instead of replacing the planner's exact numbers with
+  Monte Carlo estimates: the planner's report, and Ask AI's couple tools, are always exact.
+
 ## [0.1.0] - 2026-11-04
 
 The first public release.
