@@ -62,6 +62,13 @@ class ServerTest(unittest.TestCase):
             r, _ = self.request('GET', '/api/genomes', {'Host': host})
             self.assertEqual(r.status, 200, host)
 
+    def test_pages_move_to_one_address(self):  # opt-ins saved at localhost would not apply at 127.0.0.1
+        for host in ('localhost', f'localhost:{self.port}', f'[::1]:{self.port}'):
+            r, _ = self.request('GET', '/index.html?x=1', {'Host': host})
+            self.assertEqual((r.status, r.getheader('Location')), (307, f'http://127.0.0.1:{self.port}/index.html?x=1'), host)
+        r, _ = self.request('GET', '/')
+        self.assertEqual(r.status, 200)
+
     def test_cross_site_requests_are_refused(self):
         r, _ = self.request('GET', '/api/genomes', {'Sec-Fetch-Site': 'cross-site'})
         self.assertEqual(r.status, 403)

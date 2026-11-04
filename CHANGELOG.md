@@ -18,6 +18,11 @@ All notable changes to Mendel are recorded here. The format follows
 - `MENDEL_SIMULATE=1` now turns on those example children instead of replacing the planner's exact numbers with
   Monte Carlo estimates: the planner's report, and Ask AI's couple tools, are always exact.
 
+### Fixed
+
+- Pages opened at `localhost` or `[::1]` now move to `127.0.0.1`. The browser keeps opt-ins and settings per address,
+  so unlocks made at one address were missing at the other, and Ask AI then saw sections as locked.
+
 ## [0.1.0] - 2026-11-04
 
 The first public release.

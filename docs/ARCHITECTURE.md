@@ -153,7 +153,9 @@ Module-specific `items` are documented at the top of each module file.
 | POST | `/ai/ask` | `{question, people: {id: [consents]}, family, couple, couple_gates, provider, model, depth, history, planner, shown}` → NDJSON stream |
 
 POST/DELETE require the header `X-Mendel: 1` (CSRF guard); the server rejects foreign `Host` headers
-(DNS-rebinding guard) and listens on 127.0.0.1 only.
+(DNS-rebinding guard) and listens on 127.0.0.1 only. Pages requested as `localhost` or `[::1]` are redirected to
+`127.0.0.1` (the API answers on all three): the browser keeps the opt-ins per address, and Ask AI sends them with
+each question.
 
 ## Ask AI
 

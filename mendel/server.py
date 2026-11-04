@@ -57,10 +57,13 @@ class Handler(BaseHTTPRequestHandler):
         self.dispatch('DELETE')
 
     def dispatch(self, method):
-        if not HOST.fullmatch(self.headers.get('Host') or ''):  # DNS-rebinding guard
+        host = self.headers.get('Host') or ''
+        if not HOST.fullmatch(host):  # DNS-rebinding guard
             return self.send(403, {'error': 'forbidden host'})
         path, _, qs = self.path.partition('?')
         if not path.startswith('/api/'):
+            if method == 'GET' and not host.startswith('127.0.0.1'):  # the browser keeps opt-ins per address, so the
+                return self.moved(f'http://127.0.0.1:{self.server.server_address[1]}{self.path}')  # UI has only one
             return self.static(path) if method == 'GET' else self.send(405, {'error': 'method not allowed'})
         if self.headers.get('Sec-Fetch-Site', 'same-origin') not in ('same-origin', 'none'):  # another site's page
             return self.send(403, {'error': 'cross-site request'})
@@ -93,6 +96,13 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('Referrer-Policy', 'no-referrer')  # link-outs don't tell sites what was being viewed
         super().end_headers()
+
+    def moved(self, url):
+        self.send_response(307)
+        self.send_header('Location', url)
+        self.send_header('Content-Length', '0')
+        self.send_header('Cache-Control', 'no-store')
+        self.end_headers()
 
     def send(self, code, obj):
         body = json.dumps(obj, separators=(',', ':'), default=str).encode()
