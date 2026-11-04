@@ -951,15 +951,15 @@ if __name__ == '__main__':
             assert simulator() is SIMULATE and simulator_api(None) == {'on': SIMULATE, 'forced': SIMULATE}, 'off by default'
             if not SIMULATE:
                 try:
-                    examples_api(None, 'elias', 'sabreen')
+                    examples_api(None, 'no-such-father', 'no-such-mother')  # refused before any genome is read
                     raise AssertionError('examples served while the simulator is off')
-                except KeyError:
-                    pass
+                except KeyError as e:
+                    assert 'simulator is off' in str(e), e
             core.save_setting('simulator', True)
             assert simulator() and core.settings() == {'simulator': True}, 'the setting turns it on'
-            if all((core.GENOMES / g).exists() for g in ('elias', 'sabreen')):
-                kids = examples_api(None, 'elias', 'sabreen', seed='3')['children']
-                exact = {t['key']: t['outcomes'] for t in _traits_exact(*partners('elias', 'sabreen')[:2])}
+            if trio:  # f, m: the trio's parents, from the tendencies check
+                kids = examples_api(None, f.id, m.id, seed='3')['children']
+                exact = {t['key']: t['outcomes'] for t in _traits_exact(f, m)}
                 for k in kids:
                     for t in k['traits']:
                         assert t['value'] is None or not exact[t['key']] or t['value'] in exact[t['key']], t
