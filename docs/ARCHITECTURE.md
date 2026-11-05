@@ -48,6 +48,7 @@ mendel/
   ai.py          Ask AI: tools, consent enforcement, prompts, budgets, routes (provider-neutral)
   ai_claude.py   Ask AI provider: Claude via the anthropic SDK (web search/fetch, effort, fallbacks)
   ai_openai.py   Ask AI provider: any OpenAI-compatible chat API, standard library only
+  stats.py       Ask AI's exploratory mode: exact and large-sample tests and their charts, standard library only
   server.py      ThreadingHTTPServer on 127.0.0.1, JSON API, static files, uploads
   api.py         feature routes (imports modules lazily)
 web/             index.html, app.js, style.css (no framework, no build step)
@@ -150,7 +151,7 @@ Module-specific `items` are documented at the top of each module file.
 | GET | `/ai/status` | AI providers, readiness, models (never keys), depths |
 | POST/DELETE | `/ai/settings` | save a provider's key/address/models (checked with the provider) / forget them |
 | POST | `/ai/models` `{provider, base_url}` | model ids an OpenAI-compatible endpoint offers |
-| POST | `/ai/ask` | `{question, people: {id: [consents]}, family, couple, couple_gates, provider, model, depth, history, planner, shown}` → NDJSON stream |
+| POST | `/ai/ask` | `{question, people: {id: [consents]}, family, couple, couple_gates, provider, model, depth, mode, history, planner, shown}` → NDJSON stream |
 
 POST/DELETE require the header `X-Mendel: 1` (CSRF guard); the server rejects foreign `Host` headers
 (DNS-rebinding guard) and listens on 127.0.0.1 only. Pages requested as `localhost` or `[::1]` are redirected to
@@ -207,9 +208,23 @@ re-checks these rules against the genomes on the machine.
 `POST /api/ai/ask` validates everything before streaming (errors are a normal 400), then streams NDJSON: `tool` /
 `tool_done` (progress), `note` (progress notes or reasoning summaries), `web` and `sources` (Claude's web search/fetch),
 `text` and `cite`, `turn` (`tools` = the text so far was interim, `final` = it is the answer), `phase` (review),
-`refusal`, `error`, `unverified`, `planner` and `done` (usage, cost when priced, model, fallback). `unverified` lists the answer's
+`refusal`, `error`, `unverified`, `planner`, `figure` and `done` (usage, cost when priced, model, fallback). `unverified` lists the answer's
 links that no tool result, search or page read returned while answering (compared by PMID, PMCID, DOI or URL), so the
 page can flag a source the model may have recalled rather than retrieved. A client disconnect (Stop) ends the loop.
+
+Exploratory mode (`mode: 'exploratory'`, from the Ask page; `MODES`) adds a brief to the question (`EXPLORE`: hypotheses
+beyond the literature are allowed when labelled, each stated as H1/H0 with its test and side before it is run, effect
+sizes with CIs, a multiple-testing correction over the question's tests, supported / not supported / untestable, never
+proven) and three tools (`EXPLORE_TOOLS`): `run_statistical_test` (`stats.run`: exact binomial, Poisson and Fisher tests,
+chi-square goodness of fit, z, Student/Welch t, Mann-Whitney U by enumeration or Monte Carlo, Pearson/Spearman
+correlation, Benjamini-Hochberg/Bonferroni), `test_trait_burden` (a person's GWAS risk alleles for a trait against the
+Hardy-Weinberg expectation from the study's allele frequencies, weighted and counted; the score is the planner's,
+`couple.gwas_sites`, so the same traits and sites are locked, and it needs the person's `prs`) and `plot_figure` (a chart
+of numbers from the look-ups, checked by `stats.ai_figure`). A tool result's `_figures` go to the page as numbered
+`figure` events (`{n, figure: {kind: bar|xy|strip|forest, title, caption, series: [{name, style, points: [{x, y, lo, hi,
+label, hl, obs}]}], refs, by: mendel|ai}}`) and only their numbers to the model, which places one with a `{{figure N}}`
+line (`web/app.js` `figureCard`). The `Toolbox` runs only the tools the question offers (`job.tools`), so planner and
+exploratory tools stay with their modes; the planner answers in the evidence mode.
 
 Planner mode (`planner: true`, from the couple planner's floating panel) needs the couple consent and exactly the two
 partners. The job then offers one more tool, `add_to_planner(trait_id, explanation)` (`PLANNER_TOOLS`, at most

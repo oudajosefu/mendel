@@ -178,6 +178,20 @@ body.advanced span.adv { display: inline; }
 .answer sup a { font-size: 11px; padding: 0 2px; }
 .answer.live::after { content: '▍'; color: var(--accent); animation: blink 1s steps(2) infinite; }
 .refs { font-size: 13px; padding-left: 22px; overflow-wrap: anywhere; }
+/* Ask AI: figures of the exploratory mode (charts from Mendel's tests or drawn by the AI) */
+.fig { margin: 14px 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.fig figcaption { font-size: 14px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.fig .fig-h { font-size: 13px; color: var(--muted); margin: 4px 0 0; }
+.fig svg { max-width: 640px; min-width: 420px; display: block; margin-top: 6px; }  /* narrower: scrolls in .svgwrap */
+.fig svg text { font-size: 12px; }
+.fig [data-tip] { cursor: default; }
+.fig [data-tip]:hover, .fig [data-tip]:focus-visible { stroke: var(--text); stroke-width: 2; outline: none; }
+.fig-keys button { display: inline-flex; align-items: center; gap: 0; border: 1px solid var(--border); background: transparent; color: var(--text); border-radius: 99px; padding: 2px 10px; font-size: 12.5px; cursor: pointer; }
+.fig-keys button[aria-pressed="false"] { opacity: .5; text-decoration: line-through; }
+.fig .fig-data { margin-top: 6px; }
+.fig .fig-data .scroll { max-height: 300px; }
+.figs h3 { margin: 16px 0 4px; }
+.tip { position: fixed; z-index: 60; pointer-events: none; background: var(--text); color: var(--bg); font-size: 12.5px; line-height: 1.4; padding: 6px 9px; border-radius: 8px; max-width: 300px; }
 .spin { display: inline-block; width: 11px; height: 11px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -1px; }
 /* couple planner: polygenic tendencies and the floating Ask AI panel */
 .t-head { display: flex; align-items: flex-start; gap: 8px; }
@@ -215,7 +229,7 @@ body.advanced span.adv { display: inline; }
 @keyframes blink { 50% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .spin, .answer.live::after { animation: none; } }
 @media print {
-  .top, nav.side, .btn, .pill-tabs, #ask-form, .steps, .fab, .ai-panel, .tpick, .t-slider, .t-x, .access { display: none !important; }
+  .top, nav.side, .btn, .pill-tabs, #ask-form, .steps, .fab, .ai-panel, .tpick, .t-slider, .t-x, .access, .tip { display: none !important; }
   .shell { display: block; }
   main { padding: 0; max-width: none; }
   .card { box-shadow: none; break-inside: avoid; }

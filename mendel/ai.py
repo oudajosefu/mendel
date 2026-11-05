@@ -11,11 +11,12 @@ Anthropic's server-side web search and fetch. Only what a tool returns leaves th
 viewer included in the question (each with their AI consent), and sections the viewer has not unlocked in Mendel
 (health, APOE, polygenic scores, homozygosity, family, couple) are withheld from the model too. Depth (DEPTHS) sets the
 tool and search budgets, effort and a cost cap; Expert adds a review turn that re-checks every claim before the answer
-is final.
+is final. In the exploratory mode (MODES, EXPLORE) the model may also propose hypotheses beyond the literature, tests them
+with Mendel's statistical tests (mendel/stats.py, EXPLORE_TOOLS) and adds charts to the answer (figure events).
 
 A provider module has ID, LABEL, status(cfg), configure(cfg, body) -> (cfg, note), reason(error) and run(job, emit).
 POST /api/ai/ask streams NDJSON events: phase, note, text, cite, turn, tool, tool_done, web, sources, usage, refusal,
-error, unverified (the answer's links that nothing retrieved while answering), done.
+error, unverified (the answer's links that nothing retrieved while answering), figure (a chart for the answer), done.
 """
 import collections
 import datetime
@@ -172,6 +173,7 @@ DEPTHS = {
                    traits=12, cap=50, effort='max', max_tokens=128000, review=True),
 }
 DEFAULT_DEPTH = 'standard'
+MODES = ('evidence', 'exploratory')  # exploratory: hypotheses beyond the literature, tested with stats.py (EXPLORE)
 
 SYSTEM = """You are the genomics assistant in Mendel, open-source software that analyses people's whole-genome sequencing data on their own computer. You answer the user's questions about the genomes in Mendel (what a finding means, whether someone's DNA points to a trait or condition, what a couple's children could inherit) the way a careful clinical genomicist and genetic counsellor would.
 
@@ -185,6 +187,7 @@ SYSTEM = """You are the genomics assistant in Mendel, open-source software that 
 - "Not found" is only true where the region was confidently sequenced. If coverage is partial, the gene is paralogous, or the relevant kind of variant cannot be detected, say "not assessed" and why.
 - Keep apart: carrier vs affected; a disease-causing variant vs any variant in the gene; the share of patients who carry one variant vs the share of carriers who get symptoms (penetrance); relative vs absolute risk; association vs causation; a population average vs a prediction for one person. Give what is known about the specific variant (its penetrance, severity) before statements about the gene as a whole.
 - If the evidence is weak, conflicting or missing, say so plainly. "These data can't answer that" is better than an overstatement.
+- With an <exploratory> brief (Mendel's exploratory mode, which the user chose), you may also propose and test clearly labelled hypotheses that go beyond the literature, as the brief describes; these rules still hold for everything else.
 
 # What these genomes can and cannot show
 - About 30x short-read whole-genome sequencing on GRCh38: small-variant calls (SNVs, indels) in gVCF form, where reference blocks with depth >= 8 count as confident "reference" calls. Structural and copy-number calls exist but are low confidence.
@@ -217,6 +220,20 @@ REVIEW = """[Mendel review step] Before your answer is shown, review it as an in
 3. Look for what the draft missed: other genes or loci for this question, population-specific evidence, structural or copy-number calls, and recent studies that change the picture. Check them.
 4. Correct any overstatement of risk or certainty.
 Then write the final answer in full, in the same format, with the errors fixed and every inline citation of the draft kept with the claim it supports. Do not mention this review except for one closing line naming only what you actually re-ran or read during this review step."""
+
+
+EXPLORE = """
+
+<exploratory>
+The user chose Mendel's exploratory mode for this question: go beyond what the literature has established, propose your own hypotheses, and test them on these genomes as rigorously as the data allow.
+- Unchanged: every statement about a person's DNA comes from a Mendel tool result, established science keeps its sources, and the consent, privacy and medical-safety rules all hold.
+- New: you may reason from theoretical foundations (molecular and cell biology, biochemistry, physiology, pathway and network biology, evolutionary and population genetics, statistical genetics) to explanations no study has confirmed. Label each one as a hypothesis, give its reasoning and the assumptions it rests on, and cite the established facts it builds on.
+- Make each hypothesis testable before you test it: what it predicts in these genomes (H1), the null (H0), the test, and whether it is one- or two-sided. Never choose the test or the side after seeing the data.
+- Test with run_statistical_test (counts, proportions, distributions, correlations) and test_trait_burden (a person's load of a trait's GWAS risk alleles against the study population), taking the inputs from the genome tools. Report effect sizes with 95% confidence intervals, not only p-values. Run adjust_p over every test of the question before calling anything significant. Say how much a test on one genome or one family can show (power, the ancestry of the reference, linkage between variants, what a non-significant result does not rule out). A p-value never proves a hypothesis: call each one supported, not supported, or untestable with these data.
+- Show the work: the statistical tools draw their own charts; use plot_figure for any other comparison that explains a finding, with numbers from tool results only. Put {{figure N}} on its own line where a figure belongs in the answer.
+- The answer: lead with a short answer and the best-supported hypothesis. Then for each hypothesis: the idea and its theoretical basis, how it was tested, the result with its figure, and what would confirm or refute it (a study, a clinical test, data from relatives). Rank them by support; keep apart what is established (with sources), what is hypothesised and what the tests showed; end with **How far to trust this**: exploratory reasoning, not established findings, and not a diagnosis. Describe the tests in plain words (naming a statistical test is fine; name no Mendel tools). The depth's word limit applies to the prose, not to tables and figures.
+- In a review step, also re-check each test's inputs against the tool results, the multiple-testing correction, and that every hypothesis is labelled as one.
+</exploratory>"""
 
 
 class ToolError(Exception):
@@ -333,7 +350,14 @@ class Job:
             if not isinstance(shown, list) or len(shown) > 60 or not all(isinstance(x, str) and len(x) <= 40 for x in shown):
                 raise ValueError('bad list of shown traits')
             self.shown = shown
-        self.tools = TOOLS + PLANNER_TOOLS if self.scope.planner else TOOLS
+        self.mode = body.get('mode') or 'evidence'
+        if self.mode not in MODES:
+            raise ValueError('unknown mode')
+        if self.mode != 'evidence' and self.scope.planner:
+            raise ValueError('the couple planner answers in the evidence mode')
+        self.tools = (TOOLS + (PLANNER_TOOLS if self.scope.planner else [])
+                      + (EXPLORE_TOOLS if self.mode == 'exploratory' else []))
+        self.figures = 0  # charts sent to the page (figure events), numbered in order
         self.priced = st.get('priced', False)
         self.emit = emit
         self.toolbox = Toolbox(self)
@@ -351,7 +375,7 @@ class Job:
 
     def prompt(self):
         return (context(self.scope, self.depth) + (_planner_brief(self) if self.scope.planner else '')
-                + f'\n\n<question>\n{self.question}\n</question>')
+                + (EXPLORE if self.mode == 'exploratory' else '') + f'\n\n<question>\n{self.question}\n</question>')
 
     def add_usage(self, u):
         for k, v in u.items():
@@ -417,7 +441,7 @@ class Toolbox:
 
     def call(self, name, args):
         """-> (text for the model, is_error)."""
-        spec = SPEC_BY_NAME.get(name)
+        spec = next((t for t in self.job.tools if t['name'] == name), None)  # only what this question offers
         if spec is None:
             return f'Unknown tool {name!r}.', True
         bad = _bad_args(spec, args)
@@ -443,6 +467,14 @@ class Toolbox:
         card = out.pop('_planner', None) if isinstance(out, dict) else None  # for the page, not the model
         if card:  # links in the model's explanation that nothing it retrieved returned
             self.job.emit({'type': 'planner', 'item': card | {'unverified': unverified(card['why'], self.job.seen)}})
+        figs = out.pop('_figures', None) if isinstance(out, dict) else None  # charts: drawn on the page, not sent
+        for f in figs or ():
+            self.job.figures += 1
+            self.job.emit({'type': 'figure', 'n': self.job.figures, 'figure': f})
+            out.setdefault('figures_shown', []).append(f"Figure {self.job.figures}: {f['title']}")
+        if figs:
+            out['figure_note'] = ('Shown to the user. Place a figure in the answer with {{figure N}} on its own line; '
+                                  'figures you do not place are shown after the answer.')
         text = out if isinstance(out, str) else fit(out, d['chars'])
         if not err:  # what a tool found, not an echo of what was asked (its query, or an id it could not find)
             self.job.seen |= _link_keys(fit({k: v for k, v in out.items() if k != 'query'}, d['chars'])
@@ -461,6 +493,11 @@ def _no_paths(text):
     return re.sub(r'(?:/[^\s/:\'"]+)+/', '…/', text)
 
 
+IS = {'string': lambda x: isinstance(x, str), 'integer': lambda x: isinstance(x, int) and not isinstance(x, bool),
+      'number': lambda x: isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x),
+      'boolean': lambda x: isinstance(x, bool), 'object': lambda x: isinstance(x, dict)}
+
+
 def _bad_args(spec, args):
     """Why these arguments do not fit the tool's schema, or None."""
     if not isinstance(args, dict):
@@ -471,10 +508,13 @@ def _bad_args(spec, args):
         return '; '.join(filter(None, [extra and f'unknown argument(s) {extra}', missing and f'missing {missing}']))
     for k, v in args.items():
         p = props[k]
-        ok = {'string': isinstance(v, str) and 0 < len(v) <= p.get('maxLength', 300),
-              'integer': isinstance(v, int) and not isinstance(v, bool),
-              'array': isinstance(v, list) and 0 < len(v) <= p.get('maxItems', 50) and all(isinstance(x, str) for x in v)
-              }.get(p['type'], True)
+        if p['type'] == 'string':
+            ok = isinstance(v, str) and 0 < len(v) <= p.get('maxLength', 300)
+        elif p['type'] == 'array':  # of strings unless the spec says otherwise
+            item = IS[(p.get('items') or {}).get('type', 'string')]
+            ok = isinstance(v, list) and 0 < len(v) <= p.get('maxItems', 50) and all(map(item, v))
+        else:
+            ok = IS.get(p['type'], lambda x: True)(v)
         if not ok or ('enum' in p and v not in p['enum']):
             return f"{k} must be a {p['type']}" + (f" (one of {p['enum']})" if 'enum' in p else '')
     return None
@@ -552,6 +592,12 @@ def _brief(out):
     return ', '.join(f'{v} {k}' for k, v in n.items()) or 'done'
 
 
+TEST_NAMES = {'binomial': 'Ran an exact binomial test', 'poisson': 'Ran an exact Poisson test', 'chi_square': 'Ran a chi-square test',
+              'fisher_exact': "Ran Fisher's exact test", 'z': 'Ran a z test', 't_test': 'Ran a t test',
+              'mann_whitney': 'Ran a Mann-Whitney test', 'correlation': 'Tested a correlation',
+              'adjust_p': 'Corrected for multiple tests'}
+
+
 def _label(name, a, s):
     who = s.name(a.get('person', ''))
     pair = f"{s.name(a.get('partner_a', ''))} and {s.name(a.get('partner_b', ''))}"
@@ -571,6 +617,9 @@ def _label(name, a, s):
         'search_literature': lambda: f'Searched the literature for “{_scrub(s, str(a.get("query", "")))[:80]}”',
         'read_article': lambda: f"Read article {a.get('id')}",
         'add_to_planner': lambda: f"Worked out the children’s spread for {a.get('trait_id')} and added it to the planner",
+        'run_statistical_test': lambda: f"{TEST_NAMES.get(a.get('test'), 'Ran a test')}: {str(a.get('hypothesis', ''))[:90]}",
+        'test_trait_burden': lambda: f"Tested {who}’s {a.get('trait_id')} risk alleles against the study population",
+        'plot_figure': lambda: f"Drew a chart: {str(a.get('title', ''))[:90]}",
     }.get(name, lambda: name)()
 
 
@@ -1536,6 +1585,98 @@ def t_add_to_planner(s, d, trait_id, explanation):
             '_planner': {**r, 'why': explanation.strip()}}
 
 
+# -- exploratory mode: hypotheses tested with Mendel's statistics (mendel/stats.py), shown as charts (figure events)
+
+def t_run_statistical_test(s, d, test, hypothesis, **args):
+    from . import stats
+    try:
+        r = stats.run(test, args)
+    except (ValueError, TypeError, ZeroDivisionError, OverflowError) as e:
+        raise ToolError(f'{test}: {e}') from None
+    fig = r.pop('figure') | {'by': 'mendel', 'hypothesis': hypothesis}  # for the page; the model gets the numbers
+    return {'hypothesis': hypothesis, **r, '_figures': [fig]}
+
+
+def t_test_trait_burden(s, d, person, trait_id, alternative='two-sided'):
+    """Whether a person carries more (or fewer) of a trait's GWAS risk alleles than the study population would: the
+    couple planner's score for the trait (couple.gwas_sites) against its Hardy-Weinberg expectation from the allele
+    frequencies the study reported, weighted by the reported effects and as a plain count of risk alleles."""
+    from . import couple, stats
+    g, gates = s.person(person)
+    if 'prs' not in gates:  # a score against a reference population is a polygenic score
+        raise _withheld('prs', g.name)
+    db = kb.connect()
+    try:
+        label, lock, st, items, beta = couple.gwas_sites(db, trait_id.strip(), gates)
+    except ValueError as e:
+        raise ToolError(str(e).strip("'\"")) from None
+    if lock:
+        raise _withheld(lock, f'{g.name} and {label}')
+    _explorer()._genotype(g, db, items)
+    used = [i for i in items if couple._counted(i)]
+    if len(used) < 3:
+        raise ToolError(f"Too few of the {label} variants could be read confidently in {g.name}'s genome.")
+    tests = {}
+    for kind, w in (('weighted', lambda i: i['w']), ('count', lambda i: 1)):
+        obs, exp = sum(w(i) * i['risk_count'] for i in used), sum(w(i) * 2 * i['raf'] for i in used)
+        sd = math.sqrt(sum(w(i) ** 2 * 2 * i['raf'] * (1 - i['raf']) for i in used))
+        tests[kind] = (obs, exp, sd, stats.run('z', {'value': (obs - exp) / sd, 'alternative': alternative}))
+    obs, exp, sd, r = tests['weighted']
+    cnt, cexp, csd, rc = tests['count']
+    zz, pct = r['statistic']['z'], r['effect']['percentile']
+    top = sorted(used, key=lambda i: -abs(i['w'] * (i['risk_count'] - 2 * i['raf'])))[:12]
+    name = lambda i: f"rs{i['rsid']}" if i.get('rsid') else f"{i['chrom']}:{i['pos']}"  # noqa: E731
+    site = lambda i: f"{name(i)} ({i['gene']})" if i.get('gene') else name(i)  # noqa: E731
+    study = f"{st['author']} et al. {st['year']}"
+    summary = (f"{g.name}'s {label} risk alleles, weighted by their effects: z = {zz:.2f}, the {pct:.0f}th percentile "
+               f"of the study population ({stats._pv(r['p_value'])}, {alternative}); as a plain count, {cnt} carried "
+               f"against {cexp:.1f} expected at {len(used)} sites (z = {rc['statistic']['z']:.2f}).")
+    bars = [{'x': site(i)[:40], 'y': round(i['w'] * (i['risk_count'] - 2 * i['raf']) / sd, 3),
+             'label': f"{i['genotype'] or '?'}: {i['risk_count']} of 2 risk alleles ({i['risk_allele']}), "
+                      f"{i['raf']:.0%} in the study population",
+             **({'hl': True} if i['w'] * (i['risk_count'] - 2 * i['raf']) > 0 else {})} for i in top]
+    return {'hypothesis': f"{g.name} carries {'more' if alternative == 'greater' else 'fewer' if alternative == 'less' else 'more or fewer'} "
+                          f"{label} risk alleles than the study population would",
+            'test': 'z test of the risk-allele score against its Hardy-Weinberg expectation from the study allele '
+                    'frequencies', 'trait': label, 'summary': summary, 'reading': r['reading'],
+            'study': {'name': f"{study}, GWAS Catalog {st['accession']}", 'pmid': st['pmid'],
+                      'url': f"https://www.ebi.ac.uk/gwas/studies/{st['accession']}", 'effect': 'beta' if beta else 'log odds ratio'},
+            'sites': {'in_score': len(items), 'read_confidently': len(used)},
+            'weighted_score': {'observed': round(obs, 4), 'expected': round(exp, 4), 'sd': round(sd, 4), 'z': zz,
+                               'p_value': r['p_value'], 'percentile': pct},
+            'risk_allele_count': {'carried': cnt, 'expected': round(cexp, 2), 'sd': round(csd, 2),
+                                  'z': rc['statistic']['z'], 'p_value': rc['p_value']},
+            'sites_moving_the_score_most': [{'site': name(i), 'gene': i.get('gene'), 'risk_allele': i['risk_allele'],
+                                             'genotype': i['genotype'], 'risk_count': i['risk_count'], 'raf': i['raf'],
+                                             'weight': round(i['w'], 4), 'share_of_z': b['y']} for i, b in zip(top, bars)],
+            'caveats': ["The expectation comes from the allele frequencies the study reported (usually people of European "
+                        "ancestry): a genome of another ancestry can differ from it for that reason alone, so a significant "
+                        "result may reflect ancestry rather than the trait. The plain count is the more exposed of the two "
+                        "tests, as every site counts equally; when they disagree, suspect ancestry first.",
+                        'Of lead variants within 250 kb only the strongest is used and the rest are treated as independent; '
+                        'linkage between them would make the p-value too small.',
+                        'It compares one genome with a population. These variants explain only part of how genes shape '
+                        'the trait, so a high or low load is a tendency, not a prediction.'],
+            '_figures': [r['figure'] | {'title': f"{g.name}'s {label} risk alleles against the study population",
+                                        'x_label': "Standard deviations from the study population's average (z)",
+                                        'by': 'mendel', 'caption': summary},
+                         {'kind': 'bar', 'by': 'mendel', 'title': f'The {len(bars)} sites that move the score most',
+                          'caption': f"Each bar is a site's share of the z score: its effect in {study} times how far "
+                                     f"{g.name}'s count of risk alleles is from the population average there. Highlighted: "
+                                     'sites that raise the score. All the sites together add up to the z score.',
+                          'x_label': '', 'y_label': 'Share of the z score', 'hl_label': 'raises the score',
+                          'series': [{'name': 'Share of the z score', 'points': bars}]}]}
+
+
+def t_plot_figure(s, d, kind, title, caption, series, x_label='', y_label='', reference=None, log_scale=False):
+    from . import stats
+    try:
+        f = stats.ai_figure(kind, title, caption, series, x_label, y_label, reference, log_scale)
+    except (ValueError, TypeError) as e:
+        raise ToolError(f'plot_figure: {e}') from None
+    return {'summary': f'Drew “{title}”', '_figures': [f | {'by': 'ai'}]}
+
+
 # -- literature (Europe PMC: PubMed abstracts, preprints and open-access full text; free, no key)
 
 def _scrub(s, text):
@@ -1640,7 +1781,8 @@ HANDLERS = {
     'condition_details': t_condition_details, 'scan_trait': t_scan_trait, 'lookup_genotypes': t_lookup_genotypes,
     'find_variants': t_find_variants, 'family_relationships': t_family_relationships, 'couple_report': t_couple_report,
     'child_genotype_odds': t_child_genotype_odds, 'search_literature': t_search_literature,
-    'read_article': t_read_article, 'add_to_planner': t_add_to_planner,
+    'read_article': t_read_article, 'add_to_planner': t_add_to_planner, 'run_statistical_test': t_run_statistical_test,
+    'test_trait_burden': t_test_trait_burden, 'plot_figure': t_plot_figure,
 }
 PERSON = {'type': 'string', 'description': 'A person id from <people>.'}
 VARIANTS = {'type': 'array', 'maxItems': 40, 'items': {'type': 'string'},
@@ -1767,7 +1909,65 @@ PLANNER_TOOLS = [  # offered only to questions asked from the couple planner pag
                                         'with inline links to sources you retrieved in this conversation.'}},
          'required': ['trait_id', 'explanation']}},
 ]
-SPEC_BY_NAME = {t['name']: t for t in TOOLS + PLANNER_TOOLS}
+NUMBERS = {'type': 'array', 'maxItems': 2000, 'items': {'type': 'number'}}
+ALTERNATIVE = {'type': 'string', 'enum': ['two-sided', 'greater', 'less'],
+               'description': 'The side of H1, chosen before you look at the result (default two-sided).'}
+EXPLORE_TOOLS = [  # offered only in the exploratory mode
+    {'name': 'run_statistical_test',
+     'description': "Test a hypothesis on numbers from this conversation's tool results. Mendel computes the test and "
+                    'shows its chart to the user, and returns the statistic, p-value, effect size with 95% CI, how to '
+                    'read it and the figure number. Tests and their inputs: binomial (successes, trials, p0; e.g. how '
+                    'often an allele was passed on in a family, against 0.5); poisson (observed, expected: a count '
+                    'against its expected number); chi_square (counts, expected_proportions; goodness of fit, e.g. '
+                    'genotype counts against Mendelian ratios); fisher_exact (table [a, b, c, d] = rows group 1 '
+                    '(yes, no) and group 2 (yes, no), labels [group 1, group 2, yes, no]); z (value, mean, sd: one value '
+                    'against a reference distribution); t_test (x, and y for Welch\'s two-sample test, else mean for a '
+                    'one-sample test); mann_whitney (x, y: rank test of two groups, exact for small samples); '
+                    'correlation (x, y paired; method pearson or spearman); adjust_p (p_values with labels: '
+                    'Benjamini-Hochberg and Bonferroni over every test of the question). labels name the categories, '
+                    'groups or points; x_label and y_label the axes.',
+     'parameters': {'type': 'object', 'properties': {
+         'test': {'type': 'string', 'enum': ['binomial', 'poisson', 'chi_square', 'fisher_exact', 'z', 't_test',
+                                             'mann_whitney', 'correlation', 'adjust_p']},
+         'hypothesis': {'type': 'string', 'maxLength': 300, 'description': 'H1 in one sentence (H0: no such effect); '
+                                                                          'shown with the chart.'},
+         'alternative': ALTERNATIVE, 'successes': {'type': 'integer'}, 'trials': {'type': 'integer'},
+         'p0': {'type': 'number'}, 'observed': {'type': 'integer'}, 'expected': {'type': 'number'}, 'counts': NUMBERS,
+         'expected_proportions': NUMBERS, 'table': {**NUMBERS, 'maxItems': 4}, 'value': {'type': 'number'},
+         'mean': {'type': 'number'}, 'sd': {'type': 'number'}, 'x': NUMBERS, 'y': NUMBERS,
+         'method': {'type': 'string', 'enum': ['pearson', 'spearman']}, 'p_values': NUMBERS,
+         'labels': {'type': 'array', 'maxItems': 2000, 'items': {'type': 'string'}},
+         'x_label': {'type': 'string', 'maxLength': 80}, 'y_label': {'type': 'string', 'maxLength': 80}},
+         'required': ['test', 'hypothesis']}},
+    {'name': 'test_trait_burden',
+     'description': "Test whether a person carries more (or fewer) of a trait's GWAS risk alleles than the population "
+                    "of the trait's largest usable genome-wide study would; needs the person's polygenic scores "
+                    'unlocked. Mendel builds the score as the couple planner does (the independent lead variants of '
+                    'that study, weighted by their effects), reads the genotypes and compares the weighted score and '
+                    'the plain count of risk alleles with their expectation from the allele frequencies the study '
+                    'reported (z tests). Returns z, p, the percentile, the sites that move the score most and caveats, '
+                    'and shows two charts.',
+     'parameters': {'type': 'object', 'properties': {
+         'person': PERSON, 'trait_id': {'type': 'string', 'description': 'An EFO / MONDO / other id from search_knowledge.'},
+         'alternative': ALTERNATIVE}, 'required': ['person', 'trait_id']}},
+    {'name': 'plot_figure',
+     'description': "Draw a chart for the user from numbers in this conversation's tool results, to explain a finding: "
+                    'bar (categories), line or scatter (a number on each axis), forest (estimates with 95% CIs, e.g. odds '
+                    'ratios from studies). Never plot estimated or recalled numbers. Returns the figure number.',
+     'parameters': {'type': 'object', 'properties': {
+         'kind': {'type': 'string', 'enum': ['bar', 'line', 'scatter', 'forest']},
+         'title': {'type': 'string', 'maxLength': 120},
+         'caption': {'type': 'string', 'maxLength': 600, 'description': 'What the chart shows and where its numbers come '
+                                                                        'from (which results or papers), in plain words.'},
+         'series': {'type': 'array', 'maxItems': 6, 'items': {'type': 'object'},
+                    'description': '1-6 series {name, points: [{x, y, lo, hi, label}]}: x is a category (bar; forest: the '
+                                   'row) or a number (line, scatter); lo and hi a 95% CI; label a note for that point.'},
+         'x_label': {'type': 'string', 'maxLength': 80}, 'y_label': {'type': 'string', 'maxLength': 80},
+         'reference': {'type': 'number', 'description': 'A reference line on the value axis, e.g. 1 for odds ratios.'},
+         'log_scale': {'type': 'boolean', 'description': 'A log value axis (ratios).'}},
+         'required': ['kind', 'title', 'caption', 'series']}},
+]
+SPEC_BY_NAME = {t['name']: t for t in TOOLS + PLANNER_TOOLS + EXPLORE_TOOLS}
 assert set(SPEC_BY_NAME) == set(HANDLERS)
 
 
@@ -1936,6 +2136,15 @@ if __name__ == '__main__':
                       ) == ['https://doi.org/10.1/X'], 'link check'
     big = fit({'a': ['x' * 50] * 500, 'b': 'y'}, 12000)
     assert len(big) <= 12000 and 'Shortened to fit' in json.loads(big)['shortened'], 'shortening is announced'
+    scored = Scope({'people': {one: ['ai', 'prs']}, 'family': False, 'couple': False})  # health and APOE locked
+    for gs, trait in ((locked, 'MONDO:0005277'), (scored, 'MONDO:0007254'), (scored, 'EFO:0004337')):
+        try:  # a burden is a polygenic score; breast cancer needs health; intelligence is not offered
+            t_test_trait_burden(gs, d, one, trait)
+            raise AssertionError(f'{trait} burden tested')
+        except ToolError:
+            pass
+    ldl = t_test_trait_burden(scored, d, one, 'EFO:0004611')
+    assert not any(x['gene'] in APOE_GENES for x in ldl['sites_moving_the_score_most']), 'APOE in an LDL burden'
     look = t_lookup_genotypes(locked, d, [one], ['rs429358', 'rs6733839', 'rs4988235'])['results']
     assert [isinstance(x['genotypes'], str) for x in look] == [True, True, False], 'APOE / BIN1 / lactase look-ups'
     assert 'genotypes' in fit(t_lookup_genotypes(locked, d, [one], ['rs4988235']), d['chars']), 'genotypes dropped'

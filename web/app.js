@@ -1316,6 +1316,13 @@ const askLink = (who, q, label = 'Ask AI about this') =>
   `<a class="btn ghost small ask-link" href="#/ask?who=${encodeURIComponent([].concat(who).join(','))}&q=${encodeURIComponent(q)}">✦ ${esc(label)}</a>`;
 const ASK_EXAMPLES = ['What do my carrier results mean for having children?', 'Do I have variants linked to lactose intolerance?',
   'Which common medications could my genes affect?', 'Would our children more likely have brown or blue eyes?'];
+// the exploratory mode (mendel/ai.py EXPLORE): hypotheses beyond the literature, tested with Mendel's statistics, with charts
+const ASK_MODES = {
+  evidence: ['Evidence-based', 'Answers come from the genomes and the published literature, with sources.', ASK_EXAMPLES],
+  exploratory: ['✦ Exploratory', 'The AI may also propose hypotheses that go beyond the published literature, reasoning from biology, genetics and population genetics, then tests them statistically on the genomes and shows its work in interactive charts. Treat its answers as ideas to investigate, not findings. Thorough or Expert depth gives it room to test.',
+    ['What in my DNA could explain a tendency to migraine? Propose and test hypotheses.', 'Is my load of LDL cholesterol risk alleles unusual, and why might it be?',
+      'Could my variants point to faster or slower caffeine metabolism? Test the idea.']],
+};
 
 // Markdown (headings, lists, tables, bold, italics, code, http(s) links) from model output, escaped first
 function md(src) {
@@ -1377,7 +1384,9 @@ async function askPage(qs) {
     <div class="card ask"><form id="ask-form">
       <label class="k" for="ask-q">Your question</label>
       <textarea id="ask-q" rows="3" maxlength="4000" placeholder="e.g. Do I carry anything that affects how I process caffeine?"></textarea>
-      <div class="pill-tabs">${ASK_EXAMPLES.map(x => `<a href="#" data-example="${esc(x)}">${esc(x)}</a>`).join('')}</div>
+      <div class="pill-tabs" id="ask-examples"></div>
+      <div class="row ask-opts"><span class="k">Mode</span><div class="seg" role="radiogroup" aria-label="Mode">${Object.entries(ASK_MODES).map(([id, [label]]) => `<label><input type="radio" name="ask-mode" value="${id}" ${id === (Object.hasOwn(ASK_MODES, store.get('ai:mode')) ? store.get('ai:mode') : 'evidence') ? 'checked' : ''}><span>${esc(label)}</span></label>`).join('')}</div></div>
+      <p id="ask-mode-hint"></p>
       <fieldset class="ask-who"><legend>Genomes the AI may use <button type="button" class="linkish" popovertarget="access">See what is withheld</button></legend>
         ${ready.map(g => `<label class="check"><input type="checkbox" value="${esc(g.id)}" ${state.ask.who.includes(g.id) ? 'checked' : ''}> ${esc(g.name)}</label>`).join('') || '<span class="muted">No genomes yet.</span>'}
       </fieldset>
@@ -1402,12 +1411,20 @@ function wireAsk(q) {
   const box = $('#ask-q');
   box.value = q;
   wireOpts('ask');
+  const mode = () => {  // the hint and the example questions follow the mode
+    const [, note, examples] = ASK_MODES[f.querySelector('[name=ask-mode]:checked').value];
+    $('#ask-mode-hint').className = f.querySelector('[name=ask-mode]:checked').value === 'evidence' ? 'muted small' : 'callout warn small';
+    $('#ask-mode-hint').textContent = note;
+    $('#ask-examples').innerHTML = examples.map(x => `<a href="#" data-example="${esc(x)}">${esc(x)}</a>`).join('');
+    $('#ask-examples').querySelectorAll('[data-example]').forEach(a => a.onclick = e => { e.preventDefault(); box.value = a.dataset.example; box.focus(); });
+  };
+  f.querySelectorAll('[name=ask-mode]').forEach(r => r.onchange = () => { store.set('ai:mode', r.value); mode(); });
+  mode();
   f.querySelectorAll('.ask-who input').forEach(c => c.onchange = () => {
     if (c.checked && !ensureAiConsent(c.value)) c.checked = false;
     state.ask.who = [...f.querySelectorAll('.ask-who input:checked')].map(x => x.value);
     renderAccess();
   });
-  main().querySelectorAll('[data-example]').forEach(a => a.onclick = e => { e.preventDefault(); box.value = a.dataset.example; box.focus(); });
   main().querySelectorAll('[data-ai-settings]').forEach(a => a.onclick = e => { e.preventDefault(); showAiSettings(); });
   $('#ask-stop').onclick = () => state.ask.running && state.ask.running.abort();
   $('#ask-new').onclick = () => { state.ask.turns = []; $('#ask-thread').innerHTML = ''; $('#ask-new').hidden = true; box.focus(); };
@@ -1428,12 +1445,13 @@ async function askRun(question) {
   const prev = state.ask.turns.filter(t => t.answer && t.status === 'done' && t.who === who.join() && t.where === aiWhere()).slice(-3);
   const body = {
     question, people, provider: st.provider, model: $('#ask-model')?.value, depth: f.querySelector('[name=ask-depth]:checked')?.value,
+    mode: f.querySelector('[name=ask-mode]:checked')?.value,
     family: store.get('consent:all:family') === '1', couple: store.get('consent:all:couple') === '1',
     couple_prs: !!pair && [pair.join('+'), [...pair].reverse().join('+')].some(k => store.get(`consent:${k}:prs`) === '1'),
     history: prev.map(t => ({ q: t.q.slice(0, 2000), a: t.answer.slice(0, 8000) })),
   };
   $('#ask-q').value = '';
-  await streamAnswer('ask', newTurn(question, who), body);
+  await streamAnswer('ask', { ...newTurn(question, who), mode: body.mode }, body);
 }
 
 // depth and model pickers, shared by the Ask page ('ask') and the couple planner's AI panel ('plan')
@@ -1532,6 +1550,7 @@ function onAskEvent(t, e) {
     case 'usage': t.spent = e; break;
     case 'unverified': t.unverified = e.links; break;
     case 'planner': plannerAdd(t.key, e.item); (t.added ||= []).push(e.item.trait); break;
+    case 'figure': (t.figs ||= []).push({ n: e.n, ...e.figure }); break;
     case 'done': t.meta = e; if (t.status === 'running') t.status = 'done'; break;
   }
 }
@@ -1548,6 +1567,7 @@ function renderTurn(t, i, conv = 'ask') {
   const tools = t.steps.filter(s => s.kind === 'tool').length, web = t.steps.filter(s => s.kind === 'web').length;
   const steps = t.steps.filter(s => s.text).map(s => `<li class="${s.kind}${s.error ? ' err' : ''}"><span class="ico">${icon(s)}</span><span>${esc(s.kind === 'note' ? clip(s.text, 400) : s.text)}${s.detail ? `<small class="muted"> — ${esc(clip(s.detail, 180))}</small>` : ''}</span></li>`).join('');
   const body = t.answer || t.live;
+  const placed = placeFigures(body, t.figs || [], conv, i), rest = (t.figs || []).filter(f => !placed.ids.has(f.n));
   const m = t.meta || {}, u = m.usage || {};
   const pv = state.aiStatus?.providers?.[m.provider] || {};
   const label = (pv.models || []).find(x => x.id === m.model)?.label || m.model;
@@ -1561,11 +1581,13 @@ function renderTurn(t, i, conv = 'ask') {
   const k = `data-conv="${conv}" data-turn="${i}"`;
   return `<div class="card ask-turn" id="${conv}-turn-${i}">
     <div class="ask-q">${esc(t.q)}</div>
+    ${t.mode === 'exploratory' ? `<p class="small">${badge('✦ Exploratory: hypotheses beyond the literature, tested on the genomes', 'warn')}</p>` : ''}
     ${t.steps.length ? `<details class="steps" ${k} data-k="steps" ${open('steps', t.status === 'running')}><summary>${t.status === 'running' ? 'Working' : 'What the AI checked'} · ${tools} genome look-up${tools === 1 ? '' : 's'}${web ? ` · ${web} web step${web === 1 ? '' : 's'}` : ''}${t.status === 'running' && t.spent?.priced ? ` · ≈ $${t.spent.cost.toFixed(2)} so far` : ''}</summary><ol>${steps}</ol></details>`
       : t.status === 'running' ? '<p class="muted"><span class="spin"></span> Thinking…</p>' : ''}
-    ${t.draft ? `<details ${k} data-k="draft" ${open('draft', false)}><summary>Draft before the review</summary><div class="answer">${md(t.draft)}</div></details>` : ''}
+    ${t.draft ? `<details ${k} data-k="draft" ${open('draft', false)}><summary>Draft before the review</summary><div class="answer">${figureRefs(md(t.draft), conv, i)}</div></details>` : ''}
     ${t.added?.length ? `<p class="callout good small">Added to the planner: ${esc(t.added.join(', '))}</p>` : ''}
-    ${body ? `<div class="answer${t.answer ? '' : ' live'}">${md(body)}</div>` : ''}
+    ${body ? `<div class="answer${t.answer ? '' : ' live'}">${placed.html}</div>` : ''}
+    ${rest.length ? `<div class="figs">${body ? `<h3>${placed.n ? 'More figures' : 'Figures'}</h3>` : ''}${rest.map(f => figureCard(f, `fig-${conv}-${i}-${f.n}`)).join('')}</div>` : ''}
     ${t.stop === 'max_tokens' ? '<div class="callout warn">The answer reached the length limit and may be cut off.</div>' : ''}
     ${t.stop === 'turn_limit' ? '<div class="callout warn">The AI used all its steps for this depth before finishing; the answer may be incomplete.</div>' : ''}
     ${t.error ? `<div class="callout ${t.status === 'refused' ? 'warn' : 'bad'}">${esc(t.error)}</div>` : ''}
@@ -1573,9 +1595,210 @@ function renderTurn(t, i, conv = 'ask') {
     ${t.unverified?.length ? `<div class="callout warn">${t.unverified.length === 1 ? 'This link was' : 'These links were'} not retrieved while writing the answer, so the AI may have cited ${t.unverified.length === 1 ? 'it' : 'them'} from memory. Check before relying on ${t.unverified.length === 1 ? 'it' : 'them'}: ${t.unverified.map(u => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(clip(u, 70))}</a>`).join(', ')}</div>` : ''}
     ${refs.length ? `<details ${k} data-k="refs" ${open('refs', false)}><summary>Sources the AI cited or read (${refs.length})</summary><ol class="refs">${refs.filter(x => /^https?:\/\//i.test(x.url)).map(x => `<li><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title || x.url)}</a></li>`).join('')}</ol></details>` : ''}
     ${cost ? `<p class="muted small">${esc(cost)}</p>` : ''}
-    ${t.status === 'done' ? '<p class="footnote">AI answers can be wrong. Check the evidence above, and confirm anything health-related with a clinician or genetic counsellor.</p>' : ''}
+    ${t.status === 'done' ? `<p class="footnote">${t.mode === 'exploratory' ? 'An exploratory answer: its hypotheses go beyond established science, and tests on one genome or one family have little power. Treat them as ideas to check, not findings. ' : ''}AI answers can be wrong. Check the evidence above, and confirm anything health-related with a clinician or genetic counsellor.</p>` : ''}
   </div>`;
 }
+
+// ------------------------------------------------------------------ Ask AI: figures (exploratory mode)
+// Charts from Mendel's statistical tests (by: 'mendel', mendel/stats.py) or drawn by the AI from its look-ups (by: 'ai').
+// Hover or focus a mark to read its value, click a legend entry to hide a series (the axes rescale), open Data for every
+// number. The answer places a figure with a {{figure N}} line; the rest follow the answer.
+const figs = new Map(), figOff = new Map();  // figure element id -> its spec, its hidden series
+const SC = i => ['var(--accent)', 'var(--c3)', 'var(--c4)', 'var(--c5)', 'var(--c6)', 'var(--c8)'][i % 6];  // --c2: highlights
+const fmt = (v, percent) => v == null || !isFinite(v) ? '—' : percent ? pct(v, 1)
+  : Math.abs(v) >= 1e5 || (v && Math.abs(v) < 1e-3) ? v.toExponential(2) : String(+(+v).toPrecision(4));
+const FIG_MARK = /^[ \t]*\{\{figure (\d+)\}\}[ \t]*$/gm;
+
+function placeFigures(src, list, conv, i) {
+  const ids = new Set();
+  let html = md(String(src || '').replace(FIG_MARK, '\n\n{{figure $1}}\n\n')).replace(/<p>\{\{figure (\d+)\}\}<\/p>/g, (m, n) => {
+    const f = list.find(x => x.n === +n);
+    if (!f || ids.has(f.n)) return '';
+    ids.add(f.n);
+    return figureCard(f, `fig-${conv}-${i}-${f.n}`);
+  });
+  html = figureRefs(html, conv, i);
+  return { html, ids, n: ids.size };
+}
+// a {{figure N}} inside a sentence becomes a link that scrolls to the figure (not a #hash: that is the page's route)
+const figureRefs = (html, conv, i) => html.replace(/\{\{figure (\d+)\}\}/g, (m, n) => `<a href="#" data-fig-ref="fig-${conv}-${i}-${n}">Figure ${n}</a>`);
+
+function ticks(lo, hi, log) {
+  if (log && hi / lo >= 4) return [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500].filter(v => v >= lo && v <= hi);
+  if (!(hi > lo)) { const d = Math.abs(lo) || 1; lo -= d / 2; hi += d / 2; }
+  const raw = (hi - lo) / 5, mag = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 2.5, 5, 10].map(x => x * mag).find(s => s >= raw * 0.999);
+  const out = [];
+  for (let v = Math.floor(lo / step + 1e-9) * step; v <= hi + step * 0.999; v += step) out.push(+v.toPrecision(12));
+  return out;
+}
+const lin = (lo, hi, a, b, log) => log ? v => a + (Math.log(v) - Math.log(lo)) / (Math.log(hi) - Math.log(lo) || 1) * (b - a)
+  : v => a + (v - lo) / (hi - lo || 1) * (b - a);
+const extent = vs => { const f = vs.filter(v => v != null && isFinite(v)); return f.length ? [Math.min(...f), Math.max(...f)] : [0, 1]; };
+// a mark the reader can hover or focus (focusable while the chart has few marks; Data lists every value)
+const markAttrs = (tip, focus) => `data-tip="${esc(tip)}"${focus ? ` tabindex="0" aria-label="${esc(tip)}"` : ''}`;
+const refLine = (r, x1, y1, x2, y2, tx, ty, anchor) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="var(--c2)" stroke-width="1.5" stroke-dasharray="5 4"/>`
+  + `<text x="${tx}" y="${ty}" text-anchor="${anchor}" style="fill:var(--c2);font-weight:600">${esc(r.label || fmt(r.value))}</text>`;
+
+const tickText = (v, yt, percent) => percent ? pct(v, yt[1] - yt[0] < 0.01 ? 1 : 0) : fmt(v);
+// room on the left for the value axis' tick labels and its title
+const left = (f, yt) => Math.max(44, 14 + 6.8 * Math.max(...yt.map(v => tickText(v, yt, f.percent).length)) + (f.y_label ? 16 : 0));
+function axes(f, yt, y, m, W, H) {  // value axis on the left, with light gridlines
+  let s = '';
+  for (const v of yt) s += `<line x1="${m.l}" x2="${W - m.r}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" stroke="var(--border)"/><text x="${m.l - 6}" y="${(y(v) + 4).toFixed(1)}" text-anchor="end">${esc(tickText(v, yt, f.percent))}</text>`;
+  if (f.y_label) s += `<text transform="translate(13 ${(m.t + H - m.b) / 2}) rotate(-90)" text-anchor="middle">${esc(f.y_label)}</text>`;
+  if (f.x_label) s += `<text x="${(m.l + W - m.r) / 2}" y="${H - 6}" text-anchor="middle">${esc(f.x_label)}</text>`;
+  return s;
+}
+
+function barChart(f, series, W, H) {
+  const cats = [...new Set(series.flatMap(s => s.points.map(p => p.x)))], refs = (f.refs || []).filter(r => r.axis === 'y');
+  let [lo, hi] = extent(series.flatMap(s => s.points.flatMap(p => [p.y, p.lo, p.hi])).concat(refs.map(r => r.value), [0]));
+  const yt = ticks(lo, hi), m = { l: left(f, yt), r: 14, t: 16 }, band = (W - m.l - m.r) / cats.length;
+  const every = Math.ceil(cats.length / 30), rot = cats.some(c => clip(String(c), 16).length * 6.8 > band * every - 6);
+  m.b = (rot ? 100 : 30) + (f.x_label ? 18 : 0);
+  lo = Math.min(lo, yt[0]); hi = Math.max(hi, yt.at(-1));
+  const y = lin(lo, hi, H - m.b, m.t), bw = Math.min(44, band * 0.8 / series.length), focus = cats.length * series.length <= 80;
+  let s = axes(f, yt, y, m, W, H);
+  series.forEach((sr, j) => sr.points.forEach(p => {
+    const i = cats.indexOf(p.x), x = m.l + band * i + (band - bw * series.length) / 2 + bw * j, top = Math.min(y(p.y), y(0));
+    const tip = `${series.length > 1 ? sr.name + ' · ' : ''}${p.x}: ${fmt(p.y, f.percent)}${p.lo != null ? ` (95% CI ${fmt(p.lo, f.percent)} to ${fmt(p.hi, f.percent)})` : ''}${p.label ? ` · ${p.label}` : ''}`;
+    s += `<rect x="${x.toFixed(1)}" y="${top.toFixed(1)}" width="${Math.max(1, bw - 2).toFixed(1)}" height="${Math.max(0.8, Math.abs(y(p.y) - y(0))).toFixed(1)}" rx="2" fill="${p.hl ? 'var(--c2)' : SC(sr.i)}"${p.obs ? ' stroke="var(--text)" stroke-width="1.5"' : ''} ${markAttrs(tip, focus)}/>`;
+    if (p.lo != null) { const cx = (x + bw / 2 - 1).toFixed(1); s += `<path d="M${cx},${y(p.lo).toFixed(1)}V${y(p.hi).toFixed(1)}M${+cx - 4},${y(p.lo).toFixed(1)}h8M${+cx - 4},${y(p.hi).toFixed(1)}h8" stroke="var(--text)" stroke-width="1.3" fill="none"/>`; }
+    if (p.obs) s += `<text x="${(x + bw / 2).toFixed(1)}" y="${(top - 5).toFixed(1)}" text-anchor="middle" style="fill:var(--text);font-weight:600">observed</text>`;
+  }));
+  s += `<line x1="${m.l}" x2="${W - m.r}" y1="${y(0).toFixed(1)}" y2="${y(0).toFixed(1)}" stroke="var(--faint)"/>`;
+  cats.forEach((c, i) => {
+    if (i % every) return;
+    const x = (m.l + band * (i + 0.5)).toFixed(1), yy = H - m.b + 14;
+    s += rot ? `<text transform="translate(${x} ${yy}) rotate(-45)" text-anchor="end">${esc(clip(String(c), 18))}</text>` : `<text x="${x}" y="${yy}" text-anchor="middle">${esc(clip(String(c), 16))}</text>`;
+  });
+  for (const r of refs) s += refLine(r, m.l, y(r.value).toFixed(1), W - m.r, y(r.value).toFixed(1), W - m.r, (y(r.value) - 5).toFixed(1), 'end');
+  return s;
+}
+
+function xyChart(f, series, W, H) {
+  const pts = series.flatMap(s => s.points.filter(p => p.y != null));
+  const rx = (f.refs || []).filter(r => r.axis === 'x'), ry = (f.refs || []).filter(r => r.axis === 'y');
+  const curve = series.some(s => s.style === 'line' || s.style === 'area');
+  let [x0, x1] = extent(pts.map(p => p.x).concat(rx.map(r => r.value))), [y0, y1] = extent(pts.map(p => p.y).concat(ry.map(r => r.value), curve ? [0] : []));
+  const xt = ticks(x0, x1), yt = ticks(y0, y1), m = { l: left(f, yt), r: 16, t: 22, b: 30 + (f.x_label ? 18 : 0) };
+  [x0, x1, y0, y1] = [Math.min(x0, xt[0]), Math.max(x1, xt.at(-1)), Math.min(y0, yt[0]), Math.max(y1, yt.at(-1))];
+  const x = lin(x0, x1, m.l, W - m.r), y = lin(y0, y1, H - m.b, m.t), focus = pts.length <= 80;
+  let s = axes(f, yt, y, m, W, H);
+  for (const v of xt) s += `<line x1="${x(v).toFixed(1)}" x2="${x(v).toFixed(1)}" y1="${H - m.b}" y2="${H - m.b + 4}" stroke="var(--faint)"/><text x="${x(v).toFixed(1)}" y="${H - m.b + 16}" text-anchor="middle">${esc(fmt(v))}</text>`;
+  s += `<line x1="${m.l}" x2="${W - m.r}" y1="${H - m.b}" y2="${H - m.b}" stroke="var(--faint)"/>`;
+  for (const sr of series) {
+    const col = SC(sr.i), tipOf = p => `${series.length > 1 ? sr.name + ' · ' : ''}${p.label ? p.label + ': ' : ''}x ${fmt(p.x)}, y ${fmt(p.y)}`;
+    if ((sr.style || 'points') === 'points') {
+      for (const p of sr.points) if (p.y != null) s += `<circle cx="${x(p.x).toFixed(1)}" cy="${y(p.y).toFixed(1)}" r="4.5" fill="${col}" fill-opacity=".8" stroke="var(--surface)" ${markAttrs(tipOf(p), focus)}/>`;
+      continue;
+    }
+    // a line (or a shaded area) through the points, broken where y is missing
+    const runs = [[]];
+    for (const p of sr.points) { if (p.y == null) { if (runs.at(-1).length) runs.push([]); } else runs.at(-1).push(p); }
+    for (const r of runs.filter(r => r.length)) {
+      const d = r.map((p, k) => `${k ? 'L' : 'M'}${x(p.x).toFixed(1)},${y(p.y).toFixed(1)}`).join('');
+      s += sr.style === 'area' ? `<path d="${d}L${x(r.at(-1).x).toFixed(1)},${y(Math.max(y0, 0)).toFixed(1)}L${x(r[0].x).toFixed(1)},${y(Math.max(y0, 0)).toFixed(1)}Z" fill="var(--c2)" fill-opacity=".35" stroke="none"/>`
+        : `<path d="${d}" fill="none" stroke="${col}" stroke-width="2.2"/>`;
+    }
+    const step = Math.max(1, Math.ceil(sr.points.length / 60));  // hover targets along the curve
+    if (sr.style !== 'area') sr.points.forEach((p, k) => { if (p.y != null && !(k % step)) s += `<circle cx="${x(p.x).toFixed(1)}" cy="${y(p.y).toFixed(1)}" r="6" fill="transparent" ${markAttrs(tipOf(p), false)}/>`; });
+  }
+  for (const r of rx) { const xx = x(r.value), right = xx > (m.l + W - m.r) / 2; s += refLine(r, xx.toFixed(1), m.t - 4, xx.toFixed(1), H - m.b, (xx + (right ? -6 : 6)).toFixed(1), m.t + 6, right ? 'end' : 'start'); }
+  for (const r of ry) s += refLine(r, m.l, y(r.value).toFixed(1), W - m.r, y(r.value).toFixed(1), W - m.r, (y(r.value) - 5).toFixed(1), 'end');
+  return s;
+}
+
+function stripChart(f, series, W, H) {  // each value as a dot per group, with the group's centre (and its 95% CI)
+  const refs = (f.refs || []).filter(r => r.axis === 'y');
+  let [lo, hi] = extent(series.flatMap(s => s.points.map(p => p.y).concat([s.lo, s.hi])).concat(refs.map(r => r.value)));
+  const yt = ticks(lo, hi), m = { l: left(f, yt), r: 14, t: 16, b: 34 };
+  lo = Math.min(lo, yt[0]); hi = Math.max(hi, yt.at(-1));
+  const y = lin(lo, hi, H - m.b, m.t), band = (W - m.l - m.r) / series.length, focus = series.reduce((n, s) => n + s.points.length, 0) <= 80;
+  let s = axes(f, yt, y, m, W, H);
+  series.forEach((sr, j) => {
+    const cx = m.l + band * (j + 0.5), col = SC(sr.i);
+    sr.points.forEach((p, k) => {
+      const jx = cx + (((k * 0.618034) % 1) - 0.5) * Math.min(80, band * 0.5);
+      s += `<circle cx="${jx.toFixed(1)}" cy="${y(p.y).toFixed(1)}" r="4.5" fill="${col}" fill-opacity=".7" stroke="var(--surface)" ${markAttrs(`${sr.name}: ${fmt(p.y)}`, focus)}/>`;
+    });
+    if (sr.lo != null && sr.hi != null) s += `<path d="M${cx.toFixed(1)},${y(sr.lo).toFixed(1)}V${y(sr.hi).toFixed(1)}" stroke="var(--text)" stroke-width="1.5"/>`;
+    if (sr.center != null) s += `<path d="M${(cx - Math.min(50, band * 0.35)).toFixed(1)},${y(sr.center).toFixed(1)}H${(cx + Math.min(50, band * 0.35)).toFixed(1)}" stroke="var(--text)" stroke-width="3" ${markAttrs(`${sr.name}: ${sr.center_label || 'centre'} ${fmt(sr.center)}${sr.lo != null ? ` (95% CI ${fmt(sr.lo)} to ${fmt(sr.hi)})` : ''}`, true)}/>`;
+    s += `<text x="${cx.toFixed(1)}" y="${H - m.b + 16}" text-anchor="middle">${esc(clip(sr.name, 24))} (n = ${sr.points.length})</text>`;
+  });
+  for (const r of refs) s += refLine(r, m.l, y(r.value).toFixed(1), W - m.r, y(r.value).toFixed(1), W - m.r, (y(r.value) - 5).toFixed(1), 'end');
+  return s;
+}
+
+function forestChart(f, series, W) {  // one row per estimate with its 95% CI, the value axis across
+  const rows = series.flatMap(s => s.points.map(p => ({ ...p, sr: s }))), refs = f.refs || [], log = f.log;
+  const m = { l: 160, r: 18, t: refs.length ? 24 : 10, b: 40 }, H = m.t + rows.length * 24 + m.b;
+  let [lo, hi] = extent(rows.flatMap(p => [p.y, p.lo, p.hi]).concat(refs.map(r => r.value)));
+  if (log) [lo, hi] = [Math.max(lo, 1e-6) / 1.1, hi * 1.1];
+  const xt = ticks(lo, hi, log).filter(v => !log || v > 0);
+  if (!log || hi / lo < 4) { lo = Math.min(lo, xt[0]); hi = Math.max(hi, xt.at(-1)); }
+  const x = lin(lo, hi, m.l, W - m.r, log), focus = rows.length <= 80;
+  let s = '';
+  for (const v of xt) s += `<line x1="${x(v).toFixed(1)}" x2="${x(v).toFixed(1)}" y1="${m.t}" y2="${H - m.b}" stroke="var(--border)"/><text x="${x(v).toFixed(1)}" y="${H - m.b + 16}" text-anchor="middle">${esc(fmt(v))}</text>`;
+  if (f.y_label || f.x_label) s += `<text x="${(m.l + W - m.r) / 2}" y="${H - 6}" text-anchor="middle">${esc(f.y_label || f.x_label)}</text>`;
+  for (const r of refs) s += refLine(r, x(r.value).toFixed(1), m.t - 4, x(r.value).toFixed(1), H - m.b, x(r.value).toFixed(1), m.t - 8, 'middle');
+  rows.forEach((p, k) => {
+    const cy = m.t + 12 + k * 24, col = SC(p.sr.i), tip = `${p.x}: ${fmt(p.y)}${p.lo != null ? ` (95% CI ${fmt(p.lo)} to ${fmt(p.hi)})` : ''}${p.label ? ` · ${p.label}` : ''}`;
+    s += `<text x="${m.l - 8}" y="${cy + 4}" text-anchor="end">${esc(clip(String(p.x), 26))}</text>`;
+    if (p.lo != null && p.hi != null) s += `<line x1="${x(Math.max(lo, p.lo)).toFixed(1)}" x2="${x(Math.min(hi, p.hi)).toFixed(1)}" y1="${cy}" y2="${cy}" stroke="${col}" stroke-width="2"/>`;
+    s += `<rect x="${(x(p.y) - 5).toFixed(1)}" y="${cy - 5}" width="10" height="10" fill="${col}" ${markAttrs(tip, focus)}/>`;
+  });
+  return [s, H];
+}
+
+function figureCard(f, id) {
+  figs.set(id, f);
+  const off = figOff.get(id) || new Set(), series = f.series.map((s, i) => ({ ...s, i })).filter(s => !off.has(s.i));
+  const W = 520;
+  let svg = '', H = 270;
+  if (!series.length) svg = '';
+  else if (f.kind === 'forest') [svg, H] = forestChart(f, series, W);
+  else svg = ({ bar: barChart, xy: xyChart, strip: stripChart }[f.kind] || (() => ''))(f, series, W, H);
+  const hl = f.series.some(s => s.points.some(p => p.hl)) || f.series.some(s => s.style === 'area');
+  const keys = (f.series.length > 1 ? f.series.map((s, i) => `<button type="button" data-fig-s="${i}" aria-pressed="${!off.has(i)}" title="Show or hide this series">${s.style === 'area' ? '<i style="background:var(--c2);opacity:.5"></i>' : `<i style="background:${SC(i)}"></i>`}${esc(s.name)}</button>`).join('') : '')
+    + (hl && f.hl_label ? `<span><i style="background:var(--c2)"></i>${esc(f.hl_label)}</span>` : '');
+  const cols = f.kind === 'strip' ? ['Group', 'Value'] : f.kind === 'forest' ? ['Row', 'Estimate'] : [f.kind === 'bar' ? 'Category' : f.x_label || 'x', f.y_label || 'y'];
+  const ci = f.series.some(s => s.points.some(p => p.lo != null) || s.lo != null), notes = f.series.some(s => s.points.some(p => p.label));
+  const rows = f.series.filter(s => s.style !== 'area').flatMap(s => [...s.points.filter(p => p.y != null).map(p => [f.series.length > 1 ? s.name : '', f.kind === 'strip' ? s.name : p.x, fmt(p.y, f.percent), p.lo != null ? `${fmt(p.lo, f.percent)} to ${fmt(p.hi, f.percent)}` : '', p.label || '']),
+    ...(f.kind === 'strip' && s.center != null ? [['', `${s.name}: ${s.center_label || 'centre'}`, fmt(s.center), s.lo != null ? `${fmt(s.lo)} to ${fmt(s.hi)}` : '', '']] : [])]);
+  return `<figure class="fig" id="${esc(id)}"><figcaption><b>Figure ${f.n}.</b> ${esc(f.title)} ${badge(f.by === 'mendel' ? 'computed by Mendel' : 'drawn by the AI from its look-ups', f.by === 'mendel' ? 'good' : 'info')}</figcaption>
+    ${f.hypothesis ? `<p class="fig-h">Hypothesis tested: ${esc(f.hypothesis)}</p>` : ''}
+    ${series.length ? `<div class="svgwrap"><svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${esc(f.title)}">${svg}</svg></div>` : '<p class="muted small">Every series is hidden: choose one below to show it.</p>'}
+    ${keys ? `<div class="legend fig-keys">${keys}</div>` : ''}
+    ${f.caption ? `<p class="muted small">${esc(f.caption)}</p>` : ''}
+    <details class="fig-data"><summary>Data</summary><div class="scroll"><table><thead><tr>${f.series.length > 1 ? '<th>Series</th>' : ''}<th>${esc(cols[0])}</th><th>${esc(cols[1])}</th>${ci ? '<th>95% CI</th>' : ''}${notes ? '<th>Note</th>' : ''}</tr></thead>
+      <tbody>${rows.map(r => `<tr>${f.series.length > 1 ? `<td>${esc(r[0])}</td>` : ''}<td>${esc(r[1])}</td><td>${esc(r[2])}</td>${ci ? `<td>${esc(r[3])}</td>` : ''}${notes ? `<td>${esc(r[4])}</td>` : ''}</tr>`).join('')}</tbody></table></div></details></figure>`;
+}
+
+// one tooltip for every chart mark ([data-tip]), on hover and on keyboard focus
+const tipEl = Object.assign(document.createElement('div'), { className: 'tip', hidden: true });
+document.body.append(tipEl);
+function showTip(el, x, y) {
+  tipEl.textContent = el.dataset.tip; tipEl.hidden = false;
+  const r = tipEl.getBoundingClientRect();
+  tipEl.style.left = `${Math.max(8, Math.min(x + 12, innerWidth - r.width - 8))}px`;
+  tipEl.style.top = `${y - r.height - 12 < 8 ? y + 18 : y - r.height - 12}px`;
+}
+document.addEventListener('pointermove', e => { const el = e.target.closest?.('[data-tip]'); if (el) showTip(el, e.clientX, e.clientY); else tipEl.hidden = true; });
+document.addEventListener('focusin', e => { const el = e.target.closest?.('[data-tip]'); if (el) { const r = el.getBoundingClientRect(); showTip(el, r.left + r.width / 2, r.top); } else tipEl.hidden = true; });
+document.addEventListener('focusout', () => { tipEl.hidden = true; });
+window.addEventListener('scroll', () => { tipEl.hidden = true; }, { passive: true });
+document.addEventListener('click', e => {
+  const ref = e.target.closest('[data-fig-ref]');
+  if (ref) { e.preventDefault(); return document.getElementById(ref.dataset.figRef)?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+  const b = e.target.closest('[data-fig-s]');
+  if (!b) return;
+  const el = b.closest('.fig'), s = +b.dataset.figS, off = figOff.get(el.id) || new Set();
+  if (!off.delete(s)) off.add(s);
+  figOff.set(el.id, off);
+  el.outerHTML = figureCard(figs.get(el.id), el.id);
+  document.getElementById(el.id)?.querySelector(`[data-fig-s="${s}"]`)?.focus();
+});
 
 function showAiSettings() {
   const st = state.aiStatus, a = st.providers.anthropic || {}, o = st.providers.openai || {};

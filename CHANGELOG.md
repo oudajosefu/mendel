@@ -12,6 +12,12 @@ All notable changes to Mendel are recorded here. The format follows
   polygenic scores, homozygosity), between genomes (family comparisons, the couple planner) and for couples, with what
   Ask AI cannot read for the genomes it uses. Any of them can be changed there; unlocking asks for the same agreement as
   the section's own notice.
+- Ask AI's **Exploratory** mode: the AI may propose hypotheses that go beyond the published literature, reasoning from
+  biology, genetics and population genetics, and tests each one on the genomes with Mendel's own statistics (exact
+  binomial, Poisson and Fisher tests, chi-square, z, t and Mann-Whitney tests, correlations, a person's load of a trait's
+  GWAS risk alleles against the study population, and a Benjamini-Hochberg correction). Every test draws an interactive
+  chart in the answer (values on hover or focus, series that can be hidden, the data behind each chart), and the AI can
+  add charts of the numbers it looked up. A burden test needs the person's polygenic scores unlocked.
 - The couple planner can show a few simulated example children (each one's traits, and which of each parent's two
   copies every stretch of its chromosomes came from), labelled as examples, not predictions. They appear only once
   you turn on its child simulator and confirm a notice about the two in-force US patents that claim generating

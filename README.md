@@ -38,7 +38,7 @@ model on your own computer) and sends it only what it looks up.
 | **Genome explorer** | Search any condition, gene, trait or rsID; see the linked genes (GenCC, ClinVar, MedlinePlus) and *your* variants there |
 | **Family** | Verifies relationships from DNA, checks Mendelian consistency, and maps which chromosome copies siblings share |
 | **Couple planner** | Exact probabilities for a future child: recessive, X-linked and dominant conditions, traits from whole parental haplotypes, lineages, and the spread of polygenic tendencies for any trait you choose, each explained in plain words with an interactive chart; validated against real children when a couple's children are imported |
-| **Ask AI** (optional) | Ask what a finding means, whether someone's DNA points to a trait, or what a couple's children could inherit; the AI looks the evidence up in the genomes and the literature and shows what it checked |
+| **Ask AI** (optional) | Ask what a finding means, whether someone's DNA points to a trait, or what a couple's children could inherit; the AI looks the evidence up in the genomes and the literature and shows what it checked. An exploratory mode proposes hypotheses beyond the literature and tests them statistically on the genomes, with interactive charts |
 
 <table>
   <tr>
@@ -164,6 +164,16 @@ can check it.
 | Expert | An exhaustive genome-wide and literature review, then a second pass that re-checks every claim | ~$50 |
 
 AI answers can be wrong and are not medical advice; each answer lists what the AI checked and the sources it used.
+
+The **Exploratory** mode (next to the depth) lets the AI go beyond what the literature has established: it may propose
+hypotheses from biology, genetics and population genetics, states each one as a testable prediction before testing it,
+and tests it on the genomes with Mendel's own statistics (exact binomial, Poisson and Fisher tests, chi-square, z, t and
+Mann-Whitney tests, correlations, a person's load of a trait's GWAS risk alleles against the study population, and a
+Benjamini-Hochberg correction over every test). Mendel computes every test and draws its chart; the AI can add charts of
+numbers from its look-ups, labelled as such. The charts sit in the answer: hover or focus a mark for its value, click a
+legend entry to hide a series, or open the data. Exploratory answers keep apart what is established (with sources),
+what is hypothesised and what the tests showed; treat them as ideas to investigate, not findings. A burden test needs
+that person's polygenic scores unlocked, and every other opt-in still applies.
 
 On the couple planner, the **✦ Ask AI** button (bottom right) opens a panel where you describe what you want to know
 about a couple's possible children ("heart and metabolic health"). The AI researches both genomes and the literature

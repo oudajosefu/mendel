@@ -6,6 +6,7 @@ import os
 import shutil
 import stat
 import unittest
+from types import SimpleNamespace
 
 from mendel import ai, core
 
@@ -68,6 +69,40 @@ class ArgsTest(unittest.TestCase):
             props = spec['parameters']['properties']
             self.assertTrue(set(spec['parameters'].get('required', [])) <= set(props), name)
             self.assertIn(name, ai.HANDLERS | {'add_to_planner': None}, name)
+
+    def test_numbers_and_charts(self):  # the exploratory mode's statistical tests and charts
+        spec = {'parameters': {'properties': {'x': {'type': 'array', 'items': {'type': 'number'}}, 'n': {'type': 'number'},
+                                              'b': {'type': 'boolean'}, 's': {'type': 'array', 'items': {'type': 'object'}}}}}
+        self.assertIsNone(ai._bad_args(spec, {'x': [1, 2.5], 'n': -3, 'b': False, 's': [{'name': 'a'}]}))
+        for args in ({'x': [1, 'two']}, {'x': [float('nan')]}, {'x': [True]}, {'n': float('inf')}, {'n': '3'},
+                     {'b': 'yes'}, {'s': ['a']}):
+            self.assertTrue(ai._bad_args(spec, args), args)
+
+
+class ToolboxTest(unittest.TestCase):
+    def job(self, tools):
+        events = []
+        j = SimpleNamespace(depth=ai.DEPTHS['quick'], emit=events.append, seen=set(), figures=0, tools=tools,
+                            over_budget=lambda: False, scope=SimpleNamespace(name=str))
+        return ai.Toolbox(j), events
+
+    def test_only_the_tools_of_this_question_run(self):  # planner and exploratory tools stay with their modes
+        box, _ = self.job(ai.TOOLS)
+        for name in ('add_to_planner', 'run_statistical_test', 'plot_figure'):
+            self.assertEqual(box.call(name, {}), (f'Unknown tool {name!r}.', True))
+
+    def test_a_chart_goes_to_the_page_and_its_number_to_the_model(self):
+        box, events = self.job(ai.TOOLS + ai.EXPLORE_TOOLS)
+        text, err = box.call('run_statistical_test', {'test': 'binomial', 'hypothesis': 'h', 'successes': 9, 'trials': 12})
+        self.assertFalse(err)
+        figs = [e for e in events if e['type'] == 'figure']
+        self.assertEqual([(e['n'], e['figure']['by']) for e in figs], [(1, 'mendel')])
+        result = json.loads(text.rsplit('\n[budget', 1)[0])
+        self.assertEqual(result['p_value'], 0.146)
+        self.assertEqual(result['figures_shown'], [f"Figure 1: {figs[0]['figure']['title']}"])
+        self.assertNotIn('series', text)  # the chart's data are not sent back to the model
+        text, err = box.call('run_statistical_test', {'test': 'binomial', 'hypothesis': 'h', 'successes': 9})
+        self.assertTrue(err and 'needs trials' in text)
 
 
 class OutboundTest(unittest.TestCase):
