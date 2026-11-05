@@ -8,6 +8,10 @@ All notable changes to Mendel are recorded here. The format follows
 
 ### Added
 
+- An **Access** menu in the top bar shows every opt-in from any page: for each genome (Ask AI, health findings, APOE,
+  polygenic scores, homozygosity), between genomes (family comparisons, the couple planner) and for couples, with what
+  Ask AI cannot read for the genomes it uses. Any of them can be changed there; unlocking asks for the same agreement as
+  the section's own notice.
 - The couple planner can show a few simulated example children (each one's traits, and which of each parent's two
   copies every stretch of its chromosomes came from), labelled as examples, not predictions. They appear only once
   you turn on its child simulator and confirm a notice about the two in-force US patents that claim generating
@@ -20,6 +24,8 @@ All notable changes to Mendel are recorded here. The format follows
 
 ### Fixed
 
+- The Ask AI page keeps its Stop button while an answer is streaming when the page is redrawn (for example after an
+  unlock), and preselects the person shown in the header when none was chosen yet.
 - Pages opened at `localhost` or `[::1]` now move to `127.0.0.1`. The browser keeps opt-ins and settings per address,
   so unlocks made at one address were missing at the other, and Ask AI then saw sections as locked.
 

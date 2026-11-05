@@ -15,9 +15,11 @@
   </a>
   <select id="person" aria-label="Choose a person"></select>
   <span class="spacer"></span>
+  <button type="button" class="access-btn" id="access-btn" popovertarget="access" title="See and change what is unlocked, and what Ask AI may read">Access</button>
   <label class="switch" title="Show technical details for genetics professionals"><input type="checkbox" id="advanced"> Advanced view</label>
   <span class="local" title="All analysis runs on this computer. Genomes are never uploaded anywhere.">● Private · runs locally</span>
 </header>
+<div id="access" class="access" popover role="dialog" aria-labelledby="access-title"></div>
 <div class="shell">
   <nav class="side" id="nav" aria-label="Sections"></nav>
   <main id="main" tabindex="-1"></main>

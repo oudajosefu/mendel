@@ -72,7 +72,9 @@ model on your own computer) and sends it only what it looks up.
 * Mendel does not encrypt files itself: keep it on a disk protected by FileVault (or equivalent), and outside folders
   that sync to the cloud (for example iCloud Desktop & Documents).
 * Results about one person can reveal information about their relatives. Sensitive sections (hereditary cancer,
-  APOE, polygenic scores, relatedness and homozygosity) are opt-in and stay hidden until the viewer agrees.
+  APOE, polygenic scores, relatedness and homozygosity) are opt-in and stay hidden until the viewer agrees. The
+  **Access** menu in the top bar lists every opt-in, for each genome, between genomes and for couples, shows what Ask
+  AI cannot read for the genomes it uses, and changes any of them from any page.
 
 Found a security problem? Please report it privately as described in [SECURITY.md](SECURITY.md).
 
@@ -149,8 +151,8 @@ The AI never sees the genome files. It works through Mendel's tools (each person
 views, genotype look-ups, genome-wide variant filters, family relationships, the couple planner's exact transmission
 maths, and a Europe PMC literature search), and only what those tools return is sent. You choose which people it may
 use (each needs an AI consent), and sections you have not unlocked in Mendel (health findings, APOE, polygenic
-scores, homozygosity, family and couple comparisons) stay withheld from the AI too. People's names are removed from
-literature searches. Keys are kept in `data/ai/settings.json` (readable only by you) and never sent to the browser. If
+scores, homozygosity, family and couple comparisons) stay withheld from the AI too: the **Access** menu in the top bar
+shows what is withheld for the genomes Ask AI uses. People's names are removed from literature searches. Keys are kept in `data/ai/settings.json` (readable only by you) and never sent to the browser. If
 an answer links a source that none of its look-ups, searches or page reads returned, the page flags that link so you
 can check it.
 
