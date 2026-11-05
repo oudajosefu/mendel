@@ -54,6 +54,12 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .acc-gate input { accent-color: var(--accent); margin: 0; width: 15px; height: 15px; }
 .acc-gate.off { border-color: var(--warn); background: var(--warn-bg); }
 .access > p:last-child { margin: 12px 0 0; }
+.acc-all { margin: 4px 0 10px; }
+.acc-agree { margin-top: 10px; border: 1px dashed var(--warn); background: var(--warn-bg); border-radius: 10px; padding: 12px 14px; }
+.acc-agree h3 { font-size: 15px; text-transform: none; letter-spacing: 0; color: var(--text); margin: 0 0 6px; }
+.acc-agree-item { padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 14px; }
+.acc-agree-item p { margin: 3px 0 0; font-size: 13px; color: var(--muted); }
+.acc-agree > p.small { margin: 10px 0; }
 .linkish { border: 0; background: none; padding: 0 0 0 8px; color: var(--accent); font-size: 12px; text-transform: none; letter-spacing: 0; cursor: pointer; }
 .linkish:hover { text-decoration: underline; }
 select, input, button, textarea { font: inherit; color: inherit; }

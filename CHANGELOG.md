@@ -10,8 +10,8 @@ All notable changes to Mendel are recorded here. The format follows
 
 - An **Access** menu in the top bar shows every opt-in from any page: for each genome (Ask AI, health findings, APOE,
   polygenic scores, homozygosity), between genomes (family comparisons, the couple planner) and for couples, with what
-  Ask AI cannot read for the genomes it uses. Any of them can be changed there; unlocking asks for the same agreement as
-  the section's own notice.
+  Ask AI cannot read for the genomes it uses. Any of them can be changed there, or all at once with Accept all; unlocking
+  asks, in the menu, for the same agreement as the section's own notice.
 - Ask AI's **Exploratory** mode: the AI may propose hypotheses that go beyond the published literature, reasoning from
   biology, genetics and population genetics, and tests each one on the genomes with Mendel's own statistics (exact
   binomial, Poisson and Fisher tests, chi-square, z, t and Mann-Whitney tests, correlations, a person's load of a trait's
@@ -30,6 +30,8 @@ All notable changes to Mendel are recorded here. The format follows
 
 ### Fixed
 
+- Agreeing to let Ask AI use a genome failed silently in browsers that block pop-up dialogs, such as the Claude desktop
+  app's browser pane: the agreement now appears in the page, in the Access menu, instead of a browser dialog.
 - The Ask AI page keeps its Stop button while an answer is streaming when the page is redrawn (for example after an
   unlock), and preselects the person shown in the header when none was chosen yet.
 - Pages opened at `localhost` or `[::1]` now move to `127.0.0.1`. The browser keeps opt-ins and settings per address,

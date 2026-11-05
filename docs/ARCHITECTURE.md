@@ -181,7 +181,9 @@ calls in paralogous sequence or indels in repeats, and the study (author, year, 
 Consent is enforced server-side on every tool result: the client sends, per person, `ai` plus the sections the viewer
 unlocked (`health`, `apoe`, `prs`, `roh`) and the shared `family`/`couple` decisions. The UI keeps these in the browser
 (`consent:<id>:<section>`, `consent:all:family|couple`, `consent:<father>+<mother>:<section>` for a couple, Ask AI's
-`consent:<id>:ai:<provider>`); the top bar's Access menu (`renderAccess` in `web/app.js`) lists and changes all of them. Sections pass an allowlist (`KEEP`:
+`consent:<id>:ai:<provider>`); the top bar's Access menu (`renderAccess` in `web/app.js`) lists and changes all of them.
+Every agreement, Ask AI's included, is asked in that menu (`askUnlock`), never with `window.confirm()`, which embedded
+browsers dismiss unseen. Sections pass an allowlist (`KEEP`:
 no export-only tables, no relatives' ids; parental origin needs `family`). `redact()` drops items flagged `sensitive`
 without `health` and anything about APOE/Alzheimer without `apoe`, silently: a count of withheld items would reveal a
 finding, so tools add a note that depends only on what is locked. Sections behind their own gate raise

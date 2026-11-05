@@ -74,7 +74,8 @@ model on your own computer) and sends it only what it looks up.
 * Results about one person can reveal information about their relatives. Sensitive sections (hereditary cancer,
   APOE, polygenic scores, relatedness and homozygosity) are opt-in and stay hidden until the viewer agrees. The
   **Access** menu in the top bar lists every opt-in, for each genome, between genomes and for couples, shows what Ask
-  AI cannot read for the genomes it uses, and changes any of them from any page.
+  AI cannot read for the genomes it uses, and changes any of them from any page: one at a time, or all at once with
+  **Accept all**, after the same agreement each section asks for.
 
 Found a security problem? Please report it privately as described in [SECURITY.md](SECURITY.md).
 

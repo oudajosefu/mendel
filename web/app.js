@@ -123,14 +123,21 @@ function renderNav() {
 
 // ------------------------------------------------------------------ access: every opt-in, from any page (top bar)
 // What is unlocked for each genome, between genomes and for couples, and so what Ask AI may read: a locked section is
-// hidden on the pages and withheld from the AI (mendel/ai.py enforces the same consents on the server). Unlocking here
-// asks for the same agreement as the section's own gate.
+// hidden on the pages and withheld from the AI (mendel/ai.py enforces the same consents on the server). Unlocking asks,
+// in this panel, for the same agreement as the section's own gate: never a browser dialog, as embedded browsers (the
+// desktop app's among them) dismiss window.confirm() at once. state.accAsk = {items: [[id, section]], done, close,
+// origin}: unlocks waiting for "I understand"; done runs once they are granted; close: the panel opened just to ask.
 const ACCESS = [['ai', 'Ask AI'], ['health', 'Health findings'], ['apoe', 'APOE'], ['prs', 'Polygenic scores'], ['roh', 'Homozygosity']];
 const SHARED = [['family', 'Family comparisons'], ['couple', 'Couple planner']];
 const COUPLE_ACCESS = ACCESS.slice(1, 4);  // what the couple planner unlocks for two partners together
 const bothOrders = id => { const [a, b] = id.split('+'); return [`${a}+${b}`, `${b}+${a}`]; };
 const accOn = (id, k) => k === 'ai' ? aiConsent(id) : (id.includes('+') ? bothOrders(id) : [id]).some(x => store.get(`consent:${x}:${k}`) === '1');
 const askWho = () => (state.ask.who || [person()?.id]).filter(id => state.genomes.some(g => g.id === id && g.status === 'ready'));
+const grantKey = (id, k) => k === 'ai' ? `consent:${id}:ai:${aiWhere()}` : `consent:${id}:${k}`;
+const LABEL = Object.fromEntries([...ACCESS, ...SHARED]);
+// everything the panel lists that is still locked (what Accept all unlocks)
+const accLocked = () => [...state.genomes.filter(g => g.status === 'ready').flatMap(g => ACCESS.map(([k]) => [g.id, k])),
+  ...SHARED.map(([k]) => ['all', k]), ...accCouples(askWho()).flatMap(id => COUPLE_ACCESS.map(([k]) => [id, k]))].filter(([id, k]) => !accOn(id, k));
 
 // couples worth listing: the two genomes Ask AI uses, the couple on screen, and any couple with something unlocked;
 // keyed father+mother, as the couple planner keys them
@@ -161,37 +168,81 @@ function renderAccess() {
   const gate = (id, used, who) => ([k, l]) => `<label class="acc-gate${used && !accOn(id, k) && (k === 'prs' || !id.includes('+')) ? ' off' : ''}"><input type="checkbox" data-acc="${k}" data-id="${esc(id)}" ${accOn(id, k) ? 'checked' : ''} aria-label="${esc(who ? `${who}: ${l}` : l)}"> ${esc(l)}${k === 'ai' && pv ? ` <small class="muted">(${esc(pv.label)})</small>` : ''}</label>`;
   const row = (id, title, gates, used) => `<div class="acc-row">${title ? `<div class="acc-who"><b>${esc(title)}</b>${used && id !== 'all' ? ` ${badge('✦ used by Ask AI', 'info')}` : ''}</div>` : ''}
     <div class="acc-gates">${gates.map(gate(id, used, title)).join('')}</div></div>`;
-  const couples = accCouples(who), pair = who.length === 2 ? bothOrders(who.join('+')) : [];
-  const focused = document.activeElement?.closest?.('#access [data-acc]');  // redrawn: keep the keyboard where it was
-  el.innerHTML = `<div class="acc-head"><h2 id="access-title">Access</h2><button type="button" class="t-x" popovertarget="access" popovertargetaction="hide" aria-label="Close">×</button></div>
+  const couples = accCouples(who), pair = who.length === 2 ? bothOrders(who.join('+')) : [], locked = accLocked();
+  // redrawn: the keyboard stays on the same control (found again by its data- attributes)
+  const f = el.contains(document.activeElement) ? document.activeElement : null;
+  const again = f && [...f.attributes].filter(a => a.name.startsWith('data-')).map(a => `[${a.name}="${CSS.escape(a.value)}"]`).join('');
+  const head = `<div class="acc-head"><h2 id="access-title">Access</h2><button type="button" class="t-x" popovertarget="access" popovertargetaction="hide" aria-label="Close">×</button></div>`;
+  el.innerHTML = state.accAsk ? head + agreement(state.accAsk.items) : `${head}
     <p class="muted small">What Mendel shows, and what Ask AI may read. A locked section stays hidden on the pages and is withheld from the AI. Saved in this browser; changes apply from the next question.</p>
+    ${locked.length ? `<div class="row acc-all"><button type="button" class="btn small" data-acc-all>Accept all</button><span class="muted small">Unlock all ${locked.length} locked sections below, after one agreement.</span></div>` : ''}
     ${who.length ? `<div class="callout ${n ? 'warn' : 'good'} small">${n ? `<b>Withheld from Ask AI</b> for ${esc(who.map(nameOf).join(' and '))}: ${missing.map(([l, p]) => esc(l) + (p.length && who.length > 1 ? ` (${esc(p.join(', '))})` : '')).join('; ')}.` : `Nothing is locked for ${esc(who.map(nameOf).join(' and '))}: Ask AI may read whatever it looks up in ${who.length > 1 ? 'their' : 'these'} results.`}</div>` : ''}
     <h3>Each genome</h3>${[...ready].sort((a, b) => who.includes(b.id) - who.includes(a.id)).map(g => row(g.id, g.name, ACCESS, who.includes(g.id))).join('') || '<p class="muted small">No genomes yet.</p>'}
     <h3>Between genomes</h3>${row('all', '', SHARED, who.length > 0)}
     ${couples.length ? `<h3>Couples</h3><p class="muted small">Opened on the couple planner for two partners together.</p>${couples.map(id => row(id, id.split('+').map(nameOf).join(' + '), COUPLE_ACCESS, pair.includes(id))).join('')}` : ''}
     <p class="muted small">Agreeing to Ask AI is per AI provider. Choose which genomes it uses on the <a href="#/ask">Ask AI</a> page.</p>`;
-  if (focused) el.querySelector(`[data-acc="${focused.dataset.acc}"][data-id="${CSS.escape(focused.dataset.id)}"]`)?.focus();
+  if (again) el.querySelector(again)?.focus();
 }
 
-// unlocking asks for the section's own agreement (Ask AI's per provider); locking needs none
-function unlock(id, k) {
-  if (k === 'ai') return ensureAiConsent(id);
-  const [title, text] = GATES[k], who = id === 'all' ? '' : id.split('+').map(nameOf).join(' and ');
-  const whose = !who ? '' : id.includes('+') ? `This unlocks the results of ${who} together, on the couple planner; both should have agreed to this. `
-    : `This unlocks ${who}’s results; ${who} should have agreed to this. `;
-  if (!confirm(`${title}\n\n${text}\n\n${whose}Ask AI may then read this section too.`)) return false;
-  store.set(`consent:${id}:${k}`, '1');
-  return true;
+// the agreement for unlocks [[id, section]]: each section's own notice, whose results it opens, and that Ask AI may read them
+function agreement(items) {
+  const pv = state.aiStatus?.providers?.[state.aiStatus?.provider];
+  const whose = id => id === 'all' ? '' : id.includes('+') ? `${id.split('+').map(nameOf).join(' and ')} together` : nameOf(id);
+  const notice = k => k === 'ai' ? ['Ask AI', `To answer, Mendel sends the parts of these results that the AI looks up (for example the variants in one gene) to ${pv?.label || 'your AI provider'}. Sections that stay locked are withheld from it.`] : GATES[k];
+  const [[id1, k1]] = items, people = [...new Set(items.flatMap(([id]) => id === 'all' ? [] : id.split('+')))].map(nameOf);
+  const title = items.length > 1 ? `Unlock all ${items.length} of these?` : k1 === 'ai' ? `Let Ask AI use ${whose(id1)}’s results?`
+    : `Unlock ${LABEL[k1].toLowerCase()}${whose(id1) ? ` for ${whose(id1)}` : ''}?`;
+  const parts = [...new Set(items.map(([, k]) => k))].map(k => {
+    const [name, text] = notice(k), w = [...new Set(items.filter(([, x]) => x === k).map(([id]) => whose(id)).filter(Boolean))];
+    return `<div class="acc-agree-item"><b>${esc(name)}</b>${w.length ? ` <span class="muted">· ${esc(w.join(', '))}</span>` : ''}<p>${esc(text)}</p></div>`;
+  }).join('');
+  return `<div class="acc-agree" role="group" aria-labelledby="acc-ask-title"><h3 id="acc-ask-title">${esc(title)}</h3>${parts}
+    <p class="small">${people.length ? `${esc(new Intl.ListFormat('en').format(people))} should have agreed to this. ` : 'Everyone whose genome is compared should have agreed to this. '}Unlocked sections show on Mendel's pages, and Ask AI may read them. You can lock any of them again here.</p>
+    <div class="row"><button type="button" class="btn" data-acc-yes>I understand — unlock${items.length > 1 ? ' all' : ''}</button><button type="button" class="btn ghost" data-acc-no>Cancel</button></div></div>`;
+}
+function askUnlock(items, opts = {}) {
+  const el = $('#access');
+  state.accAsk = { items, ...opts };
+  if (!el.matches(':popover-open')) el.showPopover();
+  renderAccess();
+  el.querySelector('[data-acc-yes]').focus();
+}
+// Ask AI may use these genomes once each has agreed (per provider); otherwise ask in the panel and go on with done
+function aiAgreed(ids, done) {
+  const missing = ids.filter(id => !aiConsent(id));
+  if (missing.length) askUnlock(missing.map(id => [id, 'ai']), { done, close: true });
+  return !missing.length;
 }
 $('#access').addEventListener('change', e => {
   const c = e.target.closest('input[data-acc]');
   if (!c) return;
   const { acc: k, id } = c.dataset;
-  if (c.checked && !unlock(id, k)) { c.checked = false; return; }
-  if (!c.checked && k === 'ai') { store.del(`consent:${id}:ai:${aiWhere()}`); if (state.ask.who) state.ask.who = state.ask.who.filter(x => x !== id); }
-  else if (!c.checked) for (const x of id.includes('+') ? bothOrders(id) : [id]) store.del(`consent:${x}:${k}`);
+  if (c.checked) { c.checked = false; return askUnlock([[id, k]], { origin: `[data-acc="${k}"][data-id="${CSS.escape(id)}"]` }); }
+  for (const x of id.includes('+') ? bothOrders(id) : [id]) store.del(grantKey(x, k));  // locking needs no agreement
+  if (k === 'ai' && state.ask.who) state.ask.who = state.ask.who.filter(x => x !== id);
   const y = window.scrollY;
   route().then(() => window.scrollTo(0, y));  // the page shows or hides the section; route() redraws this panel too
+});
+$('#access').addEventListener('click', e => {
+  const b = e.target.closest('[data-acc-all], [data-acc-yes], [data-acc-no]');
+  if (!b) return;
+  if (b.matches('[data-acc-all]')) return askUnlock(accLocked(), { origin: '[data-acc-all]' });  // one agreement for all
+  const ask = state.accAsk, el = $('#access');
+  state.accAsk = null;
+  if (b.matches('[data-acc-yes]')) for (const [id, k] of ask.items) store.set(grantKey(id, k), '1');
+  if (ask.close) el.hidePopover();
+  const back = () => { if (!ask.close) (el.querySelector(ask.origin) || el.querySelector('[data-acc]'))?.focus(); };
+  if (b.matches('[data-acc-no]') || ask.items.every(([, k]) => k === 'ai')) {  // Ask AI's agreement changes no page
+    renderAccess(); back();
+    return b.matches('[data-acc-yes]') && ask.done?.();
+  }
+  const y = window.scrollY;
+  route().then(() => { window.scrollTo(0, y); back(); ask.done?.(); });
+});
+$('#access').addEventListener('toggle', e => {  // current whenever it opens; a request left unanswered is dropped
+  if (e.newState === 'closed') state.accAsk = null;
+  else if (state.accAsk) return;
+  renderAccess();
 });
 
 $('#person').addEventListener('change', e => {
@@ -1030,7 +1081,7 @@ function wirePlanner() {
 
 async function planRun(question) {
   const st = state.aiStatus, { key, c } = state.tend, who = c.partners.map(p => p.id);
-  if (!who.every(id => ensureAiConsent(id))) return toast('The AI can only work with both partners’ agreement');
+  if (!aiAgreed(who, () => planRun(question))) return;  // both partners' agreement, asked in the Access panel
   saveChosen(chosen());  // what the AI adds goes after what the page shows now
   const prev = state.plan.turns.filter(t => t.answer && t.status === 'done' && t.where === aiWhere()).slice(-3);
   const body = {
@@ -1301,17 +1352,6 @@ const AI_GATES = ['health', 'apoe', 'prs', 'roh'];
 // per provider: agreeing to send someone's results to a model on this computer is not agreeing to a cloud provider
 const aiWhere = () => { const st = state.aiStatus || {}, p = st.provider || 'anthropic'; return p === 'openai' ? `${p}@${st.providers?.openai?.base_url || ''}` : p; };
 const aiConsent = id => store.get(`consent:${id}:ai:${aiWhere()}`) === '1';
-// asked once per person, when they are first included (by a checkbox or a link that pre-selects them)
-function ensureAiConsent(id) {
-  if (aiConsent(id)) return true;
-  const n = nameOf(id), pv = state.aiStatus?.providers?.[state.aiStatus.provider] || {};
-  if (!confirm(`Let the AI use ${n}'s results?\n\nTo answer, Mendel sends the parts of ${n}'s results that the AI looks up `
-    + `(for example the variants in one gene) to ${pv.label || 'your AI provider'}. Sections you have not unlocked in Mendel `
-    + `stay withheld. ${n} should agree to this.`)) return false;
-  store.set(`consent:${id}:ai:${aiWhere()}`, '1');
-  renderAccess();
-  return true;
-}
 const askLink = (who, q, label = 'Ask AI about this') =>
   `<a class="btn ghost small ask-link" href="#/ask?who=${encodeURIComponent([].concat(who).join(','))}&q=${encodeURIComponent(q)}">✦ ${esc(label)}</a>`;
 const ASK_EXAMPLES = ['What do my carrier results mean for having children?', 'Do I have variants linked to lactose intolerance?',
@@ -1409,19 +1449,20 @@ function wireAsk(q) {
   const f = $('#ask-form');
   if (!f) return;
   const box = $('#ask-q');
-  box.value = q;
+  box.value = q || state.ask.draft || '';
+  box.oninput = () => { state.ask.draft = box.value; };
   wireOpts('ask');
   const mode = () => {  // the hint and the example questions follow the mode
     const [, note, examples] = ASK_MODES[f.querySelector('[name=ask-mode]:checked').value];
     $('#ask-mode-hint').className = f.querySelector('[name=ask-mode]:checked').value === 'evidence' ? 'muted small' : 'callout warn small';
     $('#ask-mode-hint').textContent = note;
     $('#ask-examples').innerHTML = examples.map(x => `<a href="#" data-example="${esc(x)}">${esc(x)}</a>`).join('');
-    $('#ask-examples').querySelectorAll('[data-example]').forEach(a => a.onclick = e => { e.preventDefault(); box.value = a.dataset.example; box.focus(); });
+    $('#ask-examples').querySelectorAll('[data-example]').forEach(a => a.onclick = e => { e.preventDefault(); box.value = state.ask.draft = a.dataset.example; box.focus(); });
   };
   f.querySelectorAll('[name=ask-mode]').forEach(r => r.onchange = () => { store.set('ai:mode', r.value); mode(); });
   mode();
   f.querySelectorAll('.ask-who input').forEach(c => c.onchange = () => {
-    if (c.checked && !ensureAiConsent(c.value)) c.checked = false;
+    if (c.checked && !aiAgreed([c.value], () => { c.checked = true; c.onchange(); })) c.checked = false;
     state.ask.who = [...f.querySelectorAll('.ask-who input:checked')].map(x => x.value);
     renderAccess();
   });
@@ -1434,11 +1475,9 @@ function wireAsk(q) {
 
 async function askRun(question) {
   const st = state.aiStatus, f = $('#ask-form');
-  for (const id of state.ask.who) {
-    if (!ensureAiConsent(id)) { const c = f.querySelector(`.ask-who input[value="${id}"]`); if (c) c.checked = false; }
-  }
   const who = state.ask.who = [...f.querySelectorAll('.ask-who input:checked')].map(x => x.value);
   if (!who.length) return toast('Choose the genomes the AI may use');
+  if (!aiAgreed(who, () => askRun(question))) return;  // e.g. people a link preselected: agreed in the panel, then asked
   const people = Object.fromEntries(who.map(id => [id, ['ai', ...AI_GATES.filter(k => store.get(`consent:${id}:${k}`) === '1')]]));
   const pair = who.length === 2 ? who : null;
   // earlier answers go along only to the same provider, about the same people
@@ -1450,7 +1489,7 @@ async function askRun(question) {
     couple_prs: !!pair && [pair.join('+'), [...pair].reverse().join('+')].some(k => store.get(`consent:${k}:prs`) === '1'),
     history: prev.map(t => ({ q: t.q.slice(0, 2000), a: t.answer.slice(0, 8000) })),
   };
-  $('#ask-q').value = '';
+  $('#ask-q').value = state.ask.draft = '';
   await streamAnswer('ask', { ...newTurn(question, who), mode: body.mode }, body);
 }
 
