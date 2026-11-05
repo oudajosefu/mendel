@@ -212,7 +212,16 @@ re-checks these rules against the genomes on the machine.
 `text` and `cite`, `turn` (`tools` = the text so far was interim, `final` = it is the answer), `phase` (review),
 `refusal`, `error`, `unverified`, `planner`, `figure` and `done` (usage, cost when priced, model, fallback). `unverified` lists the answer's
 links that no tool result, search or page read returned while answering (compared by PMID, PMCID, DOI or URL), so the
-page can flag a source the model may have recalled rather than retrieved. A client disconnect (Stop) ends the loop.
+page can flag a source the model may have recalled rather than retrieved. The stream starts with a `job` event (the question's id) and carries a `ping`
+after `HEARTBEAT` seconds of silence (long thinking, slow look-ups and retries), since browsers and networks drop a quiet
+stream. A client disconnect (Stop, a closed page, a dropped stream) sets `job.gone`; the loop stops at its next step
+(`Job.check` before each request, during the stream, and between tool calls: `Interrupted`), so nothing more is spent.
+A question that stopped before its answer, after an error too, is kept in memory (`PAUSED`, the newest 6, for an hour;
+never on disk). A provider keeps its loop's state in `job.saved` (transcript, phase, turn, a tool batch in progress), and
+a turn joins the transcript only with all its results, so `POST /api/ai/ask {resume: id, people, ...}` (`resume()`) goes
+on from the last completed step with its budget, figures and retrieved links, while the viewer's provider, people and
+unlocks still allow all it was asked with (`_narrowed`; it keeps its own scope). A Continue for a question still finishing
+its step after its viewer left (`RUNNING`) waits for it to stop there.
 
 Exploratory mode (`mode: 'exploratory'`, from the Ask page; `MODES`) adds a brief to the question (`EXPLORE`: hypotheses
 beyond the literature are allowed when labelled, each stated as H1/H0 with its test and side before it is run, effect

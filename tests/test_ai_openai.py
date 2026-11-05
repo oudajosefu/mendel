@@ -5,9 +5,10 @@ import os
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 from unittest import mock
 
-from mendel import ai_openai, core
+from mendel import ai, ai_openai, core
 
 assert 'mendel-test-data' in str(core.DATA), 'run the tests from the repository root: python3 -m unittest'
 
@@ -104,6 +105,68 @@ class OpenAICompatibleTest(unittest.TestCase):
     def test_an_error_inside_the_stream_is_raised(self):
         with self.assertRaises(ai_openai.Rejected):
             ai_openai._turn({'base_url': self.base + '/v1'}, {'model': 'fails', 'stream': True}, lambda e: None)
+
+
+class ResumeTest(unittest.TestCase):
+    """A question that stops (Stop, a dropped stream) goes on from its last step: no tool call is run twice."""
+
+    def play(self, script, job=None, stop_after=None):
+        sent = []
+
+        def fake(cfg, body, emit, check=lambda: None):
+            sent.append([m['role'] for m in body['messages']])
+            step = script.pop(0)
+            if isinstance(step, Exception):
+                raise step
+            return step
+
+        class Job:  # the parts of ai.Job the loop uses
+            model, cfg, tools, depth, saved, gone = 'm', {}, ai.TOOLS, ai.DEPTHS['standard'], None, False
+
+            def __init__(self):
+                self.ran, self.stop_at = [], stop_after
+                self.toolbox = SimpleNamespace(used=0, call=self.call)
+
+            def call(self, name, args):
+                self.ran.append(name)
+                self.gone = self.gone or self.stop_at == len(self.ran)
+                return '{}', False
+
+            def check(self):
+                if self.gone:
+                    raise ai.Interrupted
+
+            history_turns = lambda self: []  # noqa: E731
+            prompt = lambda self: 'q'  # noqa: E731
+            phases = lambda self: ('answer',)  # noqa: E731
+            add_usage = lambda self, u: None  # noqa: E731
+            done = lambda self, **k: {'type': 'done', **k}  # noqa: E731
+
+        job, events = job or Job(), []
+        job.gone = False
+        with mock.patch.object(ai_openai, '_turn', fake):
+            try:
+                ai_openai.run(job, events.append)
+            except ai.Interrupted:
+                events.append('interrupted')
+        return sent, events, job
+
+    def test_going_on_after_a_stop_repeats_nothing(self):
+        call = lambda i: {'id': f'c{i}', 'name': 'get_results', 'arguments': '{}'}  # noqa: E731
+        sent, events, job = self.play([('', [call(1), call(2), call(3)], 'tool_calls', {})], stop_after=1)
+        self.assertEqual((events[-1], job.ran, len(job.saved['pending']['results'])), ('interrupted', ['get_results'], 1))
+        job.stop_at = None
+        sent, events, job = self.play([('done', [], 'stop', {})], job=job)
+        self.assertEqual(job.ran, ['get_results'] * 3)
+        self.assertEqual(sent, [['system', 'user', 'assistant', 'tool', 'tool', 'tool']])
+        self.assertEqual(events[-2], {'type': 'turn', 'kind': 'final', 'stop': 'stop'})
+
+    def test_a_dropped_stream_asks_only_that_turn_again(self):
+        sent, events, job = self.play([('', [{'id': 'c1', 'name': 'get_results', 'arguments': '{}'}], 'tool_calls', {}),
+                                       ai.Interrupted()])
+        self.assertEqual((events[-1], job.saved['turn'], job.ran), ('interrupted', 1, ['get_results']))
+        sent, events, job = self.play([('done', [], 'stop', {})], job=job)
+        self.assertEqual((job.ran, sent[0][-2:], events[-1]['type']), (['get_results'], ['assistant', 'tool'], 'done'))
 
 
 if __name__ == '__main__':

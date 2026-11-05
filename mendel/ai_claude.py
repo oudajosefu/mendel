@@ -193,10 +193,12 @@ def _at(o, *path):
     return o
 
 
-def _turn(client, params, messages, emit):
-    """One streamed request: forward text, progress notes, web searches, sources and citations; return the message."""
+def _turn(client, params, messages, emit, check=lambda: None):
+    """One streamed request: forward text, progress notes, web searches, sources and citations; return the message.
+    check() raises ai.Interrupted once the viewer has gone: leaving the stream ends the generation, and its cost, there."""
     with client.beta.messages.stream(messages=messages, **params) as stream:
         for ev in stream:
+            check()
             if ev.type == 'text':
                 emit({'type': 'text', 'text': ev.text})
             elif ev.type == 'thinking' and ev.thinking:  # progress updates (Opus / Fable) or thinking summaries
@@ -229,24 +231,34 @@ def run(job, emit):
                   thinking={'type': 'adaptive', 'display': m['display']}, output_config={'effort': d['effort']},
                   cache_control={'type': 'ephemeral'}, **({'betas': betas} if betas else {}),
                   **({'fallbacks': 'default'} if m['fallback'] else {}))
-    messages = [x for q, a in job.history_turns() for x in ({'role': 'user', 'content': q}, {'role': 'assistant', 'content': a})]
-    messages.append({'role': 'user', 'content': job.prompt()})
-    msg, fell_back, full = None, False, False
-    for phase in job.phases():
-        if phase == 'review':
+    # The loop's state lives on the job, so a question that stopped (an error, a dropped connection, Stop) can go on
+    # from its last completed step with everything it found (ai.resume): a turn joins the transcript with its results.
+    s = job.saved
+    if s is None:
+        messages = [x for q, a in job.history_turns() for x in ({'role': 'user', 'content': q}, {'role': 'assistant', 'content': a})]
+        messages.append({'role': 'user', 'content': job.prompt()})
+        s = job.saved = {'messages': messages, 'phase': 0, 'turn': 0, 'paused': False, 'review': False, 'fell_back': False,
+                         'model': None, 'pending': None}
+    messages, full, phases = s['messages'], False, job.phases()
+    if s['pending']:  # stopped during a turn's tool calls: the rest of them first
+        _calls(job, s)
+    while s['phase'] < len(phases):
+        if phases[s['phase']] == 'review' and not s['review']:
             if job.over_budget() or full:  # no budget or room left for a second pass: say so
                 emit({'type': 'phase', 'phase': 'review_skipped', 'reason': 'The review pass was skipped: the '
                       + ('cost cap' if job.over_budget() else 'context limit') + ' for this depth was reached.'})
                 break
             messages.append({'role': 'user', 'content': ai.REVIEW})
+            s['review'] = True
             emit({'type': 'phase', 'phase': 'review'})
-        bad_json = retries = turn = 0
-        paused = answered = False
-        while turn < d['turns']:
+        bad_json = retries = 0
+        answered = False
+        while s['turn'] < d['turns']:
+            job.check()  # the viewer has gone: stop before the next request
             # a paused turn ends in a server tool that must still run, so it is never forced to answer
-            last = not paused and (turn == d['turns'] - 1 or job.toolbox.used >= d['tools'] or job.over_budget() or full)
+            last = not s['paused'] and (s['turn'] == d['turns'] - 1 or job.toolbox.used >= d['tools'] or job.over_budget() or full)
             try:
-                msg = _turn(client, {**params, **({'tool_choice': {'type': 'none'}} if last else {})}, messages, emit)
+                msg = _turn(client, {**params, **({'tool_choice': {'type': 'none'}} if last else {})}, messages, emit, job.check)
             except ValueError:  # a streamed tool input the SDK could not parse at all: no tool_use id to answer
                 bad_json += 1
                 if bad_json > 2:
@@ -260,50 +272,59 @@ def run(job, emit):
                 emit({'type': 'turn', 'kind': 'retry'})
                 time.sleep(5 * retries)
                 continue  # a retry is not a turn
-            turn += 1
+            s['turn'] += 1
             usage, prompt = _usage(job.model, msg)
             job.add_usage(usage)
             full = prompt > CONTEXT_LIMIT
-            fell_back |= any(getattr(x, 'type', None) == 'fallback_message' for x in (msg.usage.iterations or []))
+            s['fell_back'] |= any(getattr(x, 'type', None) == 'fallback_message' for x in (msg.usage.iterations or []))
+            s['model'] = msg.model
             echo, live = _echo(msg.content)
             if msg.stop_reason == 'max_tokens':  # a server tool call cut off at the limit never ran: don't send it back
                 done = {getattr(b, 'tool_use_id', None) for b in echo}
                 while echo and echo[-1].type == 'server_tool_use' and echo[-1].id not in done:
                     echo = echo[:-1]
-            messages.append({'role': 'assistant', 'content': echo})
-            paused = msg.stop_reason == 'pause_turn'
+            s['paused'] = msg.stop_reason == 'pause_turn'
             if msg.stop_reason == 'refusal':
                 cat = _at(msg, 'stop_details', 'category')
                 emit({'type': 'refusal', 'category': cat,
                       'reason': 'Claude declined to answer this' + (f' (safety category: {cat})' if cat else '') + '. '
                                 + ('Try rephrasing the question.' if m['fallback'] else
                                    'Haiku 5.5 has no fallback model: try Opus 5.5 or Sonnet 5.5, or rephrase.')})
-                return emit(job.done(model=msg.model, fallback=fell_back))
-            if msg.stop_reason == 'pause_turn':  # the server-side search loop paused: send the turn back as it is
-                emit({'type': 'turn', 'kind': 'tools'})
-                continue
+                return emit(job.done(model=msg.model, fallback=s['fell_back']))
             calls = [b for b in live if b.type == 'tool_use']
-            if calls and msg.stop_reason == 'max_tokens':  # a cut-off tool input parses as a valid partial object
+            if s['paused'] or calls:
                 emit({'type': 'turn', 'kind': 'tools'})
-                messages.append({'role': 'user', 'content': [
-                    {'type': 'tool_result', 'tool_use_id': b.id, 'is_error': True,
-                     'content': 'This call was cut off at the output length limit, so it was not run. Call it again '
-                                'with shorter input, or write the answer now.'} for b in calls]})
+            if s['paused']:  # the server-side search loop paused: send the turn back as it is
+                messages.append({'role': 'assistant', 'content': echo})
                 continue
-            if calls:
-                emit({'type': 'turn', 'kind': 'tools'})
-                results = []
-                for b in calls:
-                    text, err = job.toolbox.call(b.name, b.input)
-                    results.append({'type': 'tool_result', 'tool_use_id': b.id, 'content': text, **({'is_error': True} if err else {})})
-                messages.append({'role': 'user', 'content': results})  # only tool results: a pending server tool resumes
+            if calls:  # a call cut off at max_tokens parses as a valid partial object: answered, never run
+                cut = [{'type': 'tool_result', 'tool_use_id': b.id, 'is_error': True,
+                        'content': 'This call was cut off at the output length limit, so it was not run. Call it again '
+                                   'with shorter input, or write the answer now.'} for b in calls] if msg.stop_reason == 'max_tokens' else []
+                s['pending'] = {'echo': echo, 'calls': calls, 'results': cut}
+                _calls(job, s)
                 continue
+            messages.append({'role': 'assistant', 'content': echo})
             emit({'type': 'turn', 'kind': 'final', 'stop': msg.stop_reason})
             answered = True
             break
         if not answered:
             emit({'type': 'turn', 'kind': 'final', 'stop': 'turn_limit'})
-    emit(job.done(model=msg.model if msg else job.model, fallback=fell_back))
+        s['phase'] += 1
+        s['turn'], s['paused'] = 0, False
+    emit(job.done(model=s['model'] or job.model, fallback=s['fell_back']))
+
+
+def _calls(job, s):
+    """A turn's tool calls, from where an interruption left them; then the turn and all its results join the
+    transcript together (only tool results: a pending server tool resumes)."""
+    p = s['pending']
+    for b in p['calls'][len(p['results']):]:
+        job.check()  # Stop between calls: the results so far are kept for resume
+        text, err = job.toolbox.call(b.name, b.input)
+        p['results'].append({'type': 'tool_result', 'tool_use_id': b.id, 'content': text, **({'is_error': True} if err else {})})
+    s['messages'] += [{'role': 'assistant', 'content': p['echo']}, {'role': 'user', 'content': p['results']}]
+    s['pending'] = None
 
 
 if __name__ == '__main__':
@@ -317,11 +338,13 @@ if __name__ == '__main__':
     overload = anthropic.APIStatusError('o', response=httpx2.Response(200, request=httpx2.Request('POST', 'https://x')),
                                         body={'type': 'error', 'error': {'type': 'overloaded_error', 'message': 'Overloaded'}})
 
-    def play(script, depth='standard', **over):
+    def play(script, depth='standard', job=None, stop_after=None, **over):
+        """The loop on a scripted model (job: go on with a stopped one; stop_after: the viewer leaves after that many
+        tool calls) -> (each request's params with the roles it sent, events, the job)."""
         calls, events = [], []
 
-        def fake(client, params, messages, emit):
-            calls.append(params)
+        def fake(client, params, messages, emit, check=lambda: None):
+            calls.append({**params, 'sent': [x['role'] for x in messages]})
             step = script.pop(0)
             if isinstance(step, Exception):
                 raise step
@@ -330,10 +353,18 @@ if __name__ == '__main__':
         class Job:  # the parts of ai.Job the loop uses
             model, cfg, tools = DEFAULT, {'key': 'sk-ant-test'}, ai.TOOLS
             depth_ = dict(ai.DEPTHS[depth], **over)
-            toolbox = N(used=0, call=lambda name, args: ('{}', False))
             emit = events.append
-            usage = {'cost': 0.0}
-            def __init__(self): self.depth = self.depth_
+            saved, gone = None, False
+            def __init__(self):
+                self.depth, self.usage, self.ran, self.stop_at = self.depth_, {'cost': 0.0}, [], stop_after
+                self.toolbox = N(used=0, call=self.call)
+            def call(self, name, args):
+                self.ran.append(name)
+                self.gone = self.gone or self.stop_at == len(self.ran)
+                return '{}', False
+            def check(self):
+                if self.gone:
+                    raise ai.Interrupted
             def history_turns(self): return []
             def prompt(self): return 'q'
             def phases(self): return ('answer', 'review') if self.depth['review'] else ('answer',)
@@ -343,26 +374,48 @@ if __name__ == '__main__':
         global _turn, time
         real, sleep = _turn, time.sleep
         _turn, time.sleep = fake, lambda s: None
+        job = job or Job()
+        job.gone = False
         try:
-            run(Job(), events.append)
+            run(job, events.append)
+        except ai.Interrupted:
+            events.append('interrupted')
         finally:
             _turn, time.sleep = real, sleep
-        return calls, events
+        return calls, events, job
 
     # a paused server tool on the last turn is never forced to answer
-    calls, ev = play([M('pause_turn', B('server_tool_use', id='s1')), M('end_turn', B('text', text='a', citations=None))], turns=1)
+    calls, ev, _ = play([M('pause_turn', B('server_tool_use', id='s1')), M('end_turn', B('text', text='a', citations=None))], turns=1)
     assert len(calls) == 1 and ev[-2] == {'type': 'turn', 'kind': 'final', 'stop': 'turn_limit'}
-    calls, ev = play([M('pause_turn', B('server_tool_use', id='s1')), M('end_turn', B('text', text='a', citations=None))], turns=2)
+    calls, ev, _ = play([M('pause_turn', B('server_tool_use', id='s1')), M('end_turn', B('text', text='a', citations=None))], turns=2)
     assert 'tool_choice' not in calls[1], 'a paused turn was forced to answer'
     # a mid-stream overload is retried and does not use up a turn
-    calls, ev = play([overload, M('end_turn', B('text', text='a', citations=None))], turns=1)
+    calls, ev, _ = play([overload, M('end_turn', B('text', text='a', citations=None))], turns=1)
     assert {'type': 'turn', 'kind': 'retry'} in ev and ev[-2]['stop'] == 'end_turn'
     # a client tool call cut off at max_tokens is answered with an error, not run, and the loop goes on
-    calls, ev = play([M('max_tokens', B('tool_use', id='t1', name='get_results', input={})), M('end_turn', B('text', text='a', citations=None))])
+    calls, ev, _ = play([M('max_tokens', B('tool_use', id='t1', name='get_results', input={})), M('end_turn', B('text', text='a', citations=None))])
     assert ev[-2]['stop'] == 'end_turn' and len(calls) == 2
     # Expert's review is skipped, and says so, once the cost cap is reached
-    calls, ev = play([M('end_turn', B('text', text='a', citations=None))], depth='expert', cap=0)
+    calls, ev, _ = play([M('end_turn', B('text', text='a', citations=None))], depth='expert', cap=0)
     assert any(e.get('phase') == 'review_skipped' for e in ev) and len(calls) == 1
+    # Stop during a turn's tool calls keeps the results so far: going on runs only the rest, then asks the model
+    T = lambda i: B('tool_use', id=f't{i}', name='get_results', input={})  # noqa: E731
+    calls, ev, job = play([M('tool_use', T(1), T(2), T(3))], stop_after=1)
+    assert ev[-1] == 'interrupted' and job.ran == ['get_results'] and len(job.saved['pending']['results']) == 1
+    job.stop_at = None
+    calls, ev, job = play([M('end_turn', B('text', text='a', citations=None))], job=job)
+    assert job.ran == ['get_results'] * 3, 'tool calls repeated or skipped when going on'
+    assert calls[0]['sent'] == ['user', 'assistant', 'user'] and ev[-2]['stop'] == 'end_turn'
+    # a stream dropped mid-turn: only that turn is asked again, with the transcript before it
+    calls, ev, job = play([M('tool_use', T(1)), ai.Interrupted()])
+    assert ev[-1] == 'interrupted' and job.saved['turn'] == 1 and job.saved['pending'] is None
+    calls, ev, job = play([M('end_turn', B('text', text='a', citations=None))], job=job)
+    assert job.ran == ['get_results'] and calls[0]['sent'] == ['user', 'assistant', 'user'] and ev[-1]['type'] == 'done'
+    # Expert stopped in its review pass goes on with the review: the review request is not added twice
+    calls, ev, job = play([M('end_turn', B('text', text='draft', citations=None)), ai.Interrupted()], depth='expert')
+    assert ev[-1] == 'interrupted' and job.saved['phase'] == 1 and job.saved['review']
+    calls, ev, job = play([M('end_turn', B('text', text='final', citations=None))], job=job)
+    assert calls[0]['sent'] == ['user', 'assistant', 'user'] and [e.get('phase') for e in ev].count('review') == 0
     # after a mid-answer fallback, only the live part's tool calls run and the rest is echoed per the rules
     echo, live = _echo([B('thinking'), B('tool_use', id='t0'), B('fallback'), B('tool_use', id='t1')])
     assert [b.type for b in echo] == ['fallback', 'tool_use'] and [b.id for b in live if b.type == 'tool_use'] == ['t1']
@@ -374,4 +427,4 @@ if __name__ == '__main__':
                                                cache_creation_input_tokens=0, server_tool_use=None, iterations=its)))
     assert abs(n['cost'] - (1000 * 10 + 1000 * 5) / 1e6) < 1e-12
     assert reason(overload).startswith('Claude is overloaded') and _retry(overload)
-    print('PASS agent loop: pause, retry, cut-off tools, review skip, fallback echo, pricing')
+    print('PASS agent loop: pause, retry, cut-off tools, review skip, going on after a stop, fallback echo, pricing')

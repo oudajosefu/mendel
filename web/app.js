@@ -207,6 +207,12 @@ function askUnlock(items, opts = {}) {
   renderAccess();
   el.querySelector('[data-acc-yes]').focus();
 }
+// the people and unlocks a question is asked with (built again when it goes on: Mendel checks nothing was locked since)
+const aiPeople = who => Object.fromEntries(who.map(id => [id, [...(aiConsent(id) ? ['ai'] : []), ...AI_GATES.filter(k => store.get(`consent:${id}:${k}`) === '1')]]));
+const askConsents = who => ({ people: aiPeople(who), family: store.get('consent:all:family') === '1', couple: store.get('consent:all:couple') === '1',
+  couple_prs: who.length === 2 && bothOrders(who.join('+')).some(k => store.get(`consent:${k}:prs`) === '1') });
+const planConsents = (who, key) => ({ people: aiPeople(who), family: store.get('consent:all:family') === '1', couple: true,
+  couple_gates: ['prs', 'health', 'apoe'].filter(k => bothOrders(key).some(x => store.get(`consent:${x}:${k}`) === '1')) });
 // Ask AI may use these genomes once each has agreed (per provider); otherwise ask in the panel and go on with done
 function aiAgreed(ids, done) {
   const missing = ids.filter(id => !aiConsent(id));
@@ -1086,12 +1092,10 @@ async function planRun(question) {
   const prev = state.plan.turns.filter(t => t.answer && t.status === 'done' && t.where === aiWhere()).slice(-3);
   const body = {
     question, provider: st.provider, model: $('#plan-model')?.value, depth: $('#plan-form').querySelector('[name=plan-depth]:checked')?.value,
-    people: Object.fromEntries(who.map(id => [id, ['ai', ...AI_GATES.filter(k => store.get(`consent:${id}:${k}`) === '1')]])),
-    family: store.get('consent:all:family') === '1', couple: true, couple_gates: ['prs', 'health', 'apoe'].filter(consented),
-    planner: true, shown: chosen().map(x => x.id), history: prev.map(t => ({ q: t.q.slice(0, 2000), a: t.answer.slice(0, 8000) })),
+    ...planConsents(who, key), planner: true, shown: chosen().map(x => x.id), history: prev.map(t => ({ q: t.q.slice(0, 2000), a: t.answer.slice(0, 8000) })),
   };
   $('#plan-q').value = '';
-  await streamAnswer('plan', { ...newTurn(question, who), key }, body);
+  await streamAnswer('plan', { ...newTurn(question, who), key, consents: () => planConsents(who, key) }, body);
 }
 
 // ------------------------------------------------------------------ couple planner: the child simulator (off by default)
@@ -1478,19 +1482,15 @@ async function askRun(question) {
   const who = state.ask.who = [...f.querySelectorAll('.ask-who input:checked')].map(x => x.value);
   if (!who.length) return toast('Choose the genomes the AI may use');
   if (!aiAgreed(who, () => askRun(question))) return;  // e.g. people a link preselected: agreed in the panel, then asked
-  const people = Object.fromEntries(who.map(id => [id, ['ai', ...AI_GATES.filter(k => store.get(`consent:${id}:${k}`) === '1')]]));
-  const pair = who.length === 2 ? who : null;
   // earlier answers go along only to the same provider, about the same people
   const prev = state.ask.turns.filter(t => t.answer && t.status === 'done' && t.who === who.join() && t.where === aiWhere()).slice(-3);
   const body = {
-    question, people, provider: st.provider, model: $('#ask-model')?.value, depth: f.querySelector('[name=ask-depth]:checked')?.value,
-    mode: f.querySelector('[name=ask-mode]:checked')?.value,
-    family: store.get('consent:all:family') === '1', couple: store.get('consent:all:couple') === '1',
-    couple_prs: !!pair && [pair.join('+'), [...pair].reverse().join('+')].some(k => store.get(`consent:${k}:prs`) === '1'),
+    question, ...askConsents(who), provider: st.provider, model: $('#ask-model')?.value,
+    depth: f.querySelector('[name=ask-depth]:checked')?.value, mode: f.querySelector('[name=ask-mode]:checked')?.value,
     history: prev.map(t => ({ q: t.q.slice(0, 2000), a: t.answer.slice(0, 8000) })),
   };
   $('#ask-q').value = state.ask.draft = '';
-  await streamAnswer('ask', { ...newTurn(question, who), mode: body.mode }, body);
+  await streamAnswer('ask', { ...newTurn(question, who), mode: body.mode, consents: () => askConsents(who) }, body);
 }
 
 // depth and model pickers, shared by the Ask page ('ask') and the couple planner's AI panel ('plan')
@@ -1522,9 +1522,9 @@ const newTurn = (q, who) => ({ q, who: who.join(), where: aiWhere(), steps: [], 
 // with its own buttons (#<conv>-go, -stop, -new) and thread (#<conv>-thread)
 async function streamAnswer(conv, t, body) {
   const c = state[conv];
-  c.turns.push(t);
-  const i = c.turns.length - 1;
-  $(`#${conv}-thread`)?.insertAdjacentHTML('beforeend', renderTurn(t, i, conv));
+  let i = c.turns.indexOf(t);  // a turn that goes on (body.resume) streams into its own card
+  if (i < 0) { i = c.turns.push(t) - 1; $(`#${conv}-thread`)?.insertAdjacentHTML('beforeend', renderTurn(t, i, conv)); }
+  Object.assign(t, { status: 'running', error: null });
   const ctrl = c.running = new AbortController();
   const busy = on => { const b = id => $(`#${conv}-${id}`) || {}; b('go').disabled = on; b('stop').hidden = !on; b('new').hidden = on || !c.turns.length; };
   busy(true);
@@ -1532,7 +1532,7 @@ async function streamAnswer(conv, t, body) {
   const paint = () => { frame = 0; const el = $(`#${conv}-turn-${i}`); if (el) el.outerHTML = renderTurn(t, i, conv); };
   try {
     const r = await fetch('/api/ai/ask', { method: 'POST', signal: ctrl.signal, headers: { 'X-Mendel': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    if (!r.ok) { let m = r.statusText; try { m = (await r.json()).error || m; } catch {} throw new Error(m); }
+    if (!r.ok) { let m = r.statusText; try { m = (await r.json()).error || m; } catch {} if (r.status === 404) t.job = null; throw new Error(m); }
     const reader = r.body.getReader(), dec = new TextDecoder();
     let buf = '';
     for (;;) {
@@ -1545,8 +1545,10 @@ async function streamAnswer(conv, t, body) {
     }
     if (t.status === 'running') { t.status = t.answer ? 'done' : 'error'; if (!t.answer) t.error = 'The answer stopped unexpectedly.'; }
   } catch (e) {
+    ctrl.abort();  // a broken stream is closed too, so Mendel stops the question at its next step, ready to go on
     t.status = e.name === 'AbortError' ? 'stopped' : 'error';
-    if (e.name !== 'AbortError') t.error = e.message;
+    // TypeError: the browser lost the stream (Safari: "Error in input stream", Chrome: "network error")
+    if (e.name !== 'AbortError') t.error = e.name === 'TypeError' ? `The connection to Mendel was lost (${e.message}).` : e.message;
     if (!t.answer && t.live) { t.answer = t.live; t.live = ''; }
   }
   c.running = null;
@@ -1590,6 +1592,10 @@ function onAskEvent(t, e) {
     case 'unverified': t.unverified = e.links; break;
     case 'planner': plannerAdd(t.key, e.item); (t.added ||= []).push(e.item.trait); break;
     case 'figure': (t.figs ||= []).push({ n: e.n, ...e.figure }); break;
+    case 'job':  // this question's id, to go on with it if it stops; going on, it writes its answer anew
+      t.job = e.id;
+      if (e.resumed) { Object.assign(t, { answer: '', live: '', stop: null, unverified: null }); t.steps.push({ kind: 'phase', text: 'Went on from where it stopped, with everything it had found' }); }
+      break;
     case 'done': t.meta = e; if (t.status === 'running') t.status = 'done'; break;
   }
 }
@@ -1598,6 +1604,17 @@ function onAskEvent(t, e) {
 document.addEventListener('click', e => {
   const d = e.target.closest('.ask-turn summary')?.parentElement;
   if (d?.dataset.k) setTimeout(() => { const t = state[d.dataset.conv]?.turns[+d.dataset.turn]; if (t) (t.ui ||= {})[d.dataset.k] = d.open; });
+});
+
+// go on with a question that stopped (an error, a lost connection, Stop): Mendel kept its transcript for an hour
+async function resumeAnswer(conv, i) {
+  const c = state[conv], t = c?.turns[i];
+  if (!t?.job || c.running || !aiAgreed(t.who.split(','), () => resumeAnswer(conv, i))) return;
+  await streamAnswer(conv, t, { resume: t.job, provider: state.aiStatus?.provider, ...t.consents() });
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-resume]');
+  if (b) resumeAnswer(b.dataset.resume, +b.dataset.turn);
 });
 
 function renderTurn(t, i, conv = 'ask') {
@@ -1631,6 +1648,8 @@ function renderTurn(t, i, conv = 'ask') {
     ${t.stop === 'turn_limit' ? '<div class="callout warn">The AI used all its steps for this depth before finishing; the answer may be incomplete.</div>' : ''}
     ${t.error ? `<div class="callout ${t.status === 'refused' ? 'warn' : 'bad'}">${esc(t.error)}</div>` : ''}
     ${t.status === 'stopped' ? '<div class="callout warn">Stopped.</div>' : ''}
+    ${t.job && (t.status === 'error' || t.status === 'stopped') ? `<div class="row resume"><button type="button" class="btn small" data-resume="${conv}" data-turn="${i}">Continue where it stopped</button>
+      <span class="muted small">It keeps everything it found and checked so far, and the rest of its budget.</span></div>` : ''}
     ${t.unverified?.length ? `<div class="callout warn">${t.unverified.length === 1 ? 'This link was' : 'These links were'} not retrieved while writing the answer, so the AI may have cited ${t.unverified.length === 1 ? 'it' : 'them'} from memory. Check before relying on ${t.unverified.length === 1 ? 'it' : 'them'}: ${t.unverified.map(u => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(clip(u, 70))}</a>`).join(', ')}</div>` : ''}
     ${refs.length ? `<details ${k} data-k="refs" ${open('refs', false)}><summary>Sources the AI cited or read (${refs.length})</summary><ol class="refs">${refs.filter(x => /^https?:\/\//i.test(x.url)).map(x => `<li><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title || x.url)}</a></li>`).join('')}</ol></details>` : ''}
     ${cost ? `<p class="muted small">${esc(cost)}</p>` : ''}

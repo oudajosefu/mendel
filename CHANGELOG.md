@@ -18,6 +18,10 @@ All notable changes to Mendel are recorded here. The format follows
   GWAS risk alleles against the study population, and a Benjamini-Hochberg correction). Every test draws an interactive
   chart in the answer (values on hover or focus, series that can be hidden, the data behind each chart), and the AI can
   add charts of the numbers it looked up. A burden test needs the person's polygenic scores unlocked.
+- **Continue where it stopped** for Ask AI: an answer that stops before it is finished (an error, a lost connection, or
+  Stop) goes on from its last completed step, with everything it found and checked so far and the rest of its budget.
+  Mendel keeps a stopped question in memory (never on disk) for an hour, and goes on only while the people and unlocks
+  it used are still allowed.
 - The couple planner can show a few simulated example children (each one's traits, and which of each parent's two
   copies every stretch of its chromosomes came from), labelled as examples, not predictions. They appear only once
   you turn on its child simulator and confirm a notice about the two in-force US patents that claim generating
@@ -30,6 +34,9 @@ All notable changes to Mendel are recorded here. The format follows
 
 ### Fixed
 
+- Ask AI answers that went quiet for a while (long thinking, slow look-ups, retries) could be dropped by the browser
+  mid-answer, for example with Safari's "Error in input stream": Mendel now sends a heartbeat during silences, and
+  the page says the connection was lost and offers to continue instead of showing the browser's error.
 - Agreeing to let Ask AI use a genome failed silently in browsers that block pop-up dialogs, such as the Claude desktop
   app's browser pane: the agreement now appears in the page, in the Access menu, instead of a browser dialog.
 - The Ask AI page keeps its Stop button while an answer is streaming when the page is redrawn (for example after an

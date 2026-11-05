@@ -166,6 +166,12 @@ can check it.
 
 AI answers can be wrong and are not medical advice; each answer lists what the AI checked and the sources it used.
 
+If an answer stops before it is finished (an error, a lost connection, or Stop), **Continue where it stopped** picks it
+up from its last completed step, with everything it found and checked so far and the rest of its budget, so nothing is
+looked up twice. Mendel keeps a stopped question in its memory (never on disk) for an hour, and goes on only while the
+people and unlocks it used are still allowed. While the AI works, Mendel also sends a small heartbeat whenever the answer
+has been silent for a few seconds, so a browser does not drop a stream that has gone quiet.
+
 The **Exploratory** mode (next to the depth) lets the AI go beyond what the literature has established: it may propose
 hypotheses from biology, genetics and population genetics, states each one as a testable prediction before testing it,
 and tests it on the genomes with Mendel's own statistics (exact binomial, Poisson and Fisher tests, chi-square, z, t and

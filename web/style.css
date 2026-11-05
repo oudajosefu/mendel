@@ -184,6 +184,7 @@ body.advanced span.adv { display: inline; }
 .answer sup a { font-size: 11px; padding: 0 2px; }
 .answer.live::after { content: '▍'; color: var(--accent); animation: blink 1s steps(2) infinite; }
 .refs { font-size: 13px; padding-left: 22px; overflow-wrap: anywhere; }
+.ask-turn .resume { margin: 8px 0; }
 /* Ask AI: figures of the exploratory mode (charts from Mendel's tests or drawn by the AI) */
 .fig { margin: 14px 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
 .fig figcaption { font-size: 14px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }

@@ -15,8 +15,11 @@ is final. In the exploratory mode (MODES, EXPLORE) the model may also propose hy
 with Mendel's statistical tests (mendel/stats.py, EXPLORE_TOOLS) and adds charts to the answer (figure events).
 
 A provider module has ID, LABEL, status(cfg), configure(cfg, body) -> (cfg, note), reason(error) and run(job, emit).
-POST /api/ai/ask streams NDJSON events: phase, note, text, cite, turn, tool, tool_done, web, sources, usage, refusal,
-error, unverified (the answer's links that nothing retrieved while answering), figure (a chart for the answer), done.
+POST /api/ai/ask streams NDJSON events: job (its id), phase, note, text, cite, turn, tool, tool_done, web, sources,
+usage, refusal, error, unverified (the answer's links that nothing retrieved while answering), figure (a chart for the
+answer), ping (a heartbeat in silences), done. A question that stops before its answer (an error, a dropped connection,
+Stop) is kept in memory for an hour, transcript and tool results included, and POST {resume: id} goes on from its last
+completed step (resume()); a provider keeps its loop's state in job.saved for this.
 """
 import collections
 import datetime
@@ -26,6 +29,7 @@ import json
 import math
 import os
 import re
+import secrets
 import statistics
 import threading
 import time
@@ -236,6 +240,17 @@ The user chose Mendel's exploratory mode for this question: go beyond what the l
 </exploratory>"""
 
 
+PAUSED, PAUSED_LOCK = collections.OrderedDict(), threading.Lock()  # job id -> a question that stopped before its answer
+RUNNING = {}  # job id -> a question streaming now: one whose viewer left stops at its next step, then pauses
+PAUSED_MAX, PAUSED_FOR = 6, 3600  # kept in memory only (never on disk), the newest few, for an hour
+HEARTBEAT = 10  # seconds of silence after which the stream gets a ping: browsers and networks drop a stream gone quiet
+
+
+class Interrupted(Exception):
+    """The viewer's connection is gone (Stop, a closed page, a dropped stream): the question stops at its next step and
+    can go on later from there (resume)."""
+
+
 class ToolError(Exception):
     """A tool call the model can correct (bad id, unknown gene, nothing found, withheld): returned to it as an error."""
 
@@ -363,8 +378,16 @@ class Job:
         self.toolbox = Toolbox(self)
         self.usage = {'input': 0, 'output': 0, 'cache_read': 0, 'cache_write': 0, 'searches': 0, 'fetches': 0,
                       'cost': 0.0, 'requests': 0}
-        self.started = time.time()
+        self.started, self.elapsed = time.time(), 0.0
         self.seen = set()  # _link_key()s of everything a tool, search or page read returned
+        self.id = secrets.token_urlsafe(12)
+        self.saved = None  # the provider's loop state (transcript, phase, turn, a tool batch in progress), for resume()
+        self.gone = self.finished = False
+
+    def check(self):
+        """Called between steps: the viewer has gone, so stop here, where the question can go on later."""
+        if self.gone:
+            raise Interrupted
 
     def phases(self):
         return ('answer', 'review') if self.depth['review'] else ('answer',)
@@ -389,8 +412,9 @@ class Job:
         return self.priced and self.usage['cost'] >= self.depth['cap']
 
     def done(self, **extra):
+        self.finished = True
         return {'type': 'done', 'usage': {k: round(v, 4) if isinstance(v, float) else v for k, v in self.usage.items()},
-                'priced': self.priced, 'seconds': round(time.time() - self.started), 'tools': self.toolbox.used,
+                'priced': self.priced, 'seconds': round(self.elapsed + time.time() - self.started), 'tools': self.toolbox.used,
                 'provider': self.provider_id, 'depth': next(k for k, v in DEPTHS.items() if v is self.depth), **extra}
 
 
@@ -2030,9 +2054,61 @@ def models_route(h):
     return {'models': mod.list_models(dict(settings().get(provider) or {}), base_url)}
 
 
+def _pause(job):
+    """Keep a question that stopped before its answer, so it can go on (the newest PAUSED_MAX, for PAUSED_FOR seconds)."""
+    with PAUSED_LOCK:
+        now = time.time()
+        for k in [k for k, j in PAUSED.items() if now - j.paused_at > PAUSED_FOR]:
+            del PAUSED[k]
+        job.paused_at = now
+        PAUSED[job.id] = job
+        while len(PAUSED) > PAUSED_MAX:
+            PAUSED.popitem(last=False)
+
+
+def _narrowed(was, now):
+    """Whether the viewer's people or unlocks (Scope) now allow less than a question was asked with."""
+    return (set(now.people) != set(was.people) or any(not was.people[p] <= now.people[p] for p in was.people)
+            or (was.family and not now.family) or (was.couple and not now.couple)
+            or not was.couple_gates <= now.couple_gates or (was.couple_prs and not now.couple_prs))
+
+
+def resume(body):
+    """The question body['resume'] names, which stopped before its answer, to go on from its last completed step with
+    everything it found so far (its transcript and tool results, budget, figures and retrieved links): only with the same
+    provider, and while the viewer still allows all it was asked with (it keeps that scope). KeyError once it is gone."""
+    jid, wait = body.get('resume'), time.time() + 30  # before any response: well within a browser's patience
+    while True:  # one connection runs a question at a time
+        with PAUSED_LOCK:
+            job, running = PAUSED.pop(jid, None), RUNNING.get(jid)
+            if running:  # the viewer lost it while it was still working: stop it at its next step (a request, a tool)
+                running.gone = True
+        if job or not running or time.time() > wait:
+            break
+        time.sleep(0.25)
+    if job is None and running:
+        raise ValueError('It is still finishing its last step. Try Continue again in a moment.')
+    if job is None:
+        raise KeyError('This answer can no longer be continued (it stopped over an hour ago, or Mendel was restarted). '
+                       'Ask the question again.')
+    try:
+        if _narrowed(job.scope, Scope(body)) or body.get('provider', job.provider_id) != job.provider_id:
+            raise ValueError('The AI provider, or something this question used, has changed or been locked since it '
+                             'stopped, so it cannot go on with what it found. Unlock it again, or ask again.')
+        cfg = settings().get(job.provider_id) or {}
+        st = job.provider.status(cfg)
+        if not st['ready']:
+            raise ValueError(st['problem'] or 'this AI provider is not set up any more')
+    except ValueError:
+        _pause(job)  # still there once the viewer has put it right
+        raise
+    job.cfg, job.gone = cfg, False
+    return job
+
+
 @route('POST', '/api/ai/ask')
 def ask_route(h):
-    lock, live, final = threading.Lock(), [], ['']
+    lock, live, final, last = threading.Lock(), [], [''], [time.time()]
 
     def emit(event):
         kind = event.get('type')
@@ -2049,25 +2125,49 @@ def ask_route(h):
                 emit({'type': 'unverified', 'links': bad[:30]})
         line = (json.dumps(event, separators=(',', ':'), default=str) + '\n').encode()
         with lock:
-            h.wfile.write(line)
-            h.wfile.flush()
+            if job.gone:
+                return
+            try:
+                h.wfile.write(line)
+                h.wfile.flush()
+                last[0] = time.time()
+            except OSError:  # the viewer left, pressed Stop or the stream broke: stop at the next step (Job.check)
+                job.gone = True
 
-    job = Job(h.body_json(1 << 18), emit)  # ValueError -> 400 before anything streams (history can be long)
+    body = h.body_json(1 << 18)  # history can be long
+    job = resume(body) if body.get('resume') else Job(body, emit)  # 400 / 404 before anything streams
+    job.emit = emit
     h.send_response(200)
     h.send_header('Content-Type', 'application/x-ndjson; charset=utf-8')
     h.send_header('Cache-Control', 'no-store')
     h.end_headers()
     h.close_connection = True
+    emit({'type': 'job', 'id': job.id, 'resumed': bool(body.get('resume'))})  # the page can ask to go on with it
+    quiet = threading.Event()
+
+    def heartbeat():  # long thinking, slow look-ups and retries can be silent for minutes
+        while not quiet.wait(HEARTBEAT / 2):
+            if time.time() - last[0] >= HEARTBEAT:
+                emit({'type': 'ping'})
+
+    threading.Thread(target=heartbeat, daemon=True).start()
+    job.started = time.time()
+    with PAUSED_LOCK:
+        RUNNING[job.id] = job
     try:
         job.provider.run(job, emit)
-    except (BrokenPipeError, ConnectionResetError):  # the viewer left or pressed Stop: stop spending
+    except Interrupted:  # the viewer has gone: nothing more is spent, and it can go on later
         pass
     except Exception as e:  # the stream has started: report it in the stream
         traceback.print_exc()
-        try:
-            emit({'type': 'error', 'reason': job.provider.reason(e)})
-        except OSError:
-            pass
+        emit({'type': 'error', 'reason': job.provider.reason(e)})
+    finally:
+        quiet.set()
+        job.elapsed += time.time() - job.started
+        if not job.finished and job.saved:
+            _pause(job)
+        with PAUSED_LOCK:
+            RUNNING.pop(job.id, None)
     return ...
 
 

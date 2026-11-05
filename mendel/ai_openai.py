@@ -123,11 +123,13 @@ def _request(cfg, path, body=None, timeout=600):
         raise Rejected(e.code, e.read().decode('utf-8', 'replace')) from None
 
 
-def _turn(cfg, body, emit):
-    """One streamed chat completion -> (text, tool calls, finish reason, usage)."""
+def _turn(cfg, body, emit, check=lambda: None):
+    """One streamed chat completion -> (text, tool calls, finish reason, usage). check() raises ai.Interrupted once the
+    viewer has gone: closing the stream ends the generation there."""
     text, calls, finish, usage = [], {}, None, {}
     with _request(cfg, '/chat/completions', body) as r:
         for raw in r:
+            check()
             line = raw.decode('utf-8', 'replace').strip()
             if not line.startswith('data:'):
                 continue
@@ -181,30 +183,41 @@ def run(job, emit):
     d, cfg = job.depth, job.cfg
     tools = [{'type': 'function', 'function': {'name': t['name'], 'description': t['description'],
                                                'parameters': t['parameters']}} for t in job.tools]
-    messages = [{'role': 'system', 'content': ai.system(LITERATURE_HOWTO)}]
-    for q, a in job.history_turns():
-        messages += [{'role': 'user', 'content': q}, {'role': 'assistant', 'content': a}]
-    messages.append({'role': 'user', 'content': job.prompt()})
-    usage_opt, full = True, False  # stream_options.include_usage: older local servers reject it
-    for phase in job.phases():
-        if phase == 'review':
+    # The loop's state lives on the job, so a question that stopped (an error, a dropped connection, Stop) can go on
+    # from its last completed step with everything it found (ai.resume): a turn joins the transcript with its results.
+    s = job.saved
+    if s is None:
+        messages = [{'role': 'system', 'content': ai.system(LITERATURE_HOWTO)}]
+        for q, a in job.history_turns():
+            messages += [{'role': 'user', 'content': q}, {'role': 'assistant', 'content': a}]
+        messages.append({'role': 'user', 'content': job.prompt()})
+        # usage_opt: stream_options.include_usage, which older local servers reject
+        s = job.saved = {'messages': messages, 'phase': 0, 'turn': 0, 'review': False, 'pending': None, 'usage_opt': True}
+    messages, full, phases = s['messages'], False, job.phases()
+    if s['pending']:  # stopped during a turn's tool calls: the rest of them first
+        _calls(job, s)
+    while s['phase'] < len(phases):
+        if phases[s['phase']] == 'review' and not s['review']:
             if full:  # no room left for a second pass: say so
                 emit({'type': 'phase', 'phase': 'review_skipped',
                       'reason': 'The review pass was skipped: the context limit for this depth was reached.'})
                 break
             messages.append({'role': 'user', 'content': ai.REVIEW})
+            s['review'] = True
             emit({'type': 'phase', 'phase': 'review'})
-        for i in range(d['turns']):
-            last = i == d['turns'] - 1 or job.toolbox.used >= d['tools'] or full
+        while s['turn'] < d['turns']:
+            job.check()  # the viewer has gone: stop before the next request
+            last = s['turn'] == d['turns'] - 1 or job.toolbox.used >= d['tools'] or full
             body = {'model': job.model, 'messages': messages, 'tools': tools, 'tool_choice': 'none' if last else 'auto',
-                    'stream': True, **({'stream_options': {'include_usage': True}} if usage_opt else {})}
+                    'stream': True, **({'stream_options': {'include_usage': True}} if s['usage_opt'] else {})}
             try:
-                text, calls, finish, usage = _turn(cfg, body, emit)
+                text, calls, finish, usage = _turn(cfg, body, emit, job.check)
             except Rejected as e:
-                if usage_opt and e.code == 400 and 'stream_options' in e.body:
-                    usage_opt = False
+                if s['usage_opt'] and e.code == 400 and 'stream_options' in e.body:
+                    s['usage_opt'] = False
                     continue
                 raise
+            s['turn'] += 1
             job.add_usage({'input': usage.get('prompt_tokens', 0), 'output': usage.get('completion_tokens', 0)})
             full = (usage.get('prompt_tokens') or 0) > CONTEXT_LIMIT
             if finish == 'content_filter':
@@ -212,20 +225,32 @@ def run(job, emit):
                 return emit(job.done(model=job.model))
             if calls:
                 emit({'type': 'turn', 'kind': 'tools'})
-                messages.append({'role': 'assistant', 'content': text or None, 'tool_calls': [
+                s['pending'] = {'assistant': {'role': 'assistant', 'content': text or None, 'tool_calls': [
                     {'id': c['id'], 'type': 'function', 'function': {'name': c['name'], 'arguments': c['arguments'] or '{}'}}
-                    for c in calls]})
-                for c in calls:
-                    try:
-                        args = json.loads(c['arguments'] or '{}')
-                    except ValueError:  # cut off or malformed: the toolbox answers with INVALID_INPUT
-                        args = c['arguments']
-                    out, _ = job.toolbox.call(c['name'], args)
-                    messages.append({'role': 'tool', 'tool_call_id': c['id'], 'content': out})
+                    for c in calls]}, 'calls': calls, 'results': []}
+                _calls(job, s)
                 continue
             messages.append({'role': 'assistant', 'content': text})
             emit({'type': 'turn', 'kind': 'final', 'stop': finish})
             break
         else:
             emit({'type': 'turn', 'kind': 'final', 'stop': 'turn_limit'})
+        s['phase'] += 1
+        s['turn'] = 0
     emit(job.done(model=job.model))
+
+
+def _calls(job, s):
+    """A turn's tool calls, from where an interruption left them; then the turn and all its results join the
+    transcript together."""
+    p = s['pending']
+    for c in p['calls'][len(p['results']):]:
+        job.check()  # Stop between calls: the results so far are kept for resume
+        try:
+            args = json.loads(c['arguments'] or '{}')
+        except ValueError:  # cut off or malformed: the toolbox answers with INVALID_INPUT
+            args = c['arguments']
+        out, _ = job.toolbox.call(c['name'], args)
+        p['results'].append({'role': 'tool', 'tool_call_id': c['id'], 'content': out})
+    s['messages'] += [p['assistant'], *p['results']]
+    s['pending'] = None

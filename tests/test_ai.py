@@ -79,6 +79,21 @@ class ArgsTest(unittest.TestCase):
             self.assertTrue(ai._bad_args(spec, args), args)
 
 
+class ResumeScopeTest(unittest.TestCase):
+    def scope(self, **k):
+        return SimpleNamespace(**{'people': {'a': {'ai', 'prs'}}, 'family': False, 'couple': False, 'couple_gates': set(),
+                                  'couple_prs': False, **k})
+
+    def test_going_on_needs_all_it_was_asked_with(self):  # more unlocked is fine; it keeps its own scope
+        was = self.scope(family=True, couple_gates={'prs'})
+        self.assertFalse(ai._narrowed(was, self.scope(family=True, couple_gates={'prs'})))
+        self.assertFalse(ai._narrowed(was, self.scope(people={'a': {'ai', 'prs', 'health'}}, family=True, couple=True,
+                                                      couple_gates={'prs', 'apoe'})))
+        for now in (self.scope(people={'a': {'ai'}}, family=True, couple_gates={'prs'}), self.scope(couple_gates={'prs'}),
+                    self.scope(family=True), self.scope(people={'a': {'ai', 'prs'}, 'b': {'ai'}}, family=True, couple_gates={'prs'})):
+            self.assertTrue(ai._narrowed(was, now), now)
+
+
 class ToolboxTest(unittest.TestCase):
     def job(self, tools):
         events = []
