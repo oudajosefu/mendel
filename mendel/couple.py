@@ -639,17 +639,18 @@ def _counted(x):
     return x['risk_count'] is not None and x.get('filter') in ('PASS', '.', None) and (x.get('dp') is None or x['dp'] >= 8)
 
 
-def _gwas_tendency(father, mother, tid, gates):
-    """A tendency built from the GWAS study of the trait with the most usable associations: each independent lead
-    variant weighted by its log odds ratio or beta, the reference from the risk-allele frequencies the study reported
-    (Hardy-Weinberg), the same exact transmission maths as the curated scores."""
-    from . import ai, explorer, kb
-    db = kb.connect()
+def gwas_sites(db, tid, gates):
+    """(label, lock, study, sites, beta) of the score Mendel builds for a GWAS trait or condition id: the study of the
+    trait with the most usable associations, each independent lead variant {chrom, pos, rsid, ref, risk_allele, raf, w,
+    gene} weighted by its log odds ratio or beta (beta: the study's per-allele betas, in its trait's units). lock: the
+    unlock the trait still needs (then nothing else). ValueError when the trait is not offered or no study has what a
+    score needs. Shared by the planner's tendencies and Ask AI's burden test, so both lock the same traits and sites."""
+    from . import ai
     traits, label, lock = ai.trait_scope(db, tid, gates)
     if EXCLUDED_RX.search(label):
         raise ValueError(EXCLUDED_NOTE)
     if lock:
-        return {'id': tid, 'trait': label, 'locked': lock}
+        return label, lock, None, [], False
     st = traits and _best_study(db, traits)
     if not st or st['n'] < 3:
         raise ValueError(f'No GWAS study of {label} in Mendel reports the effect sizes and allele frequencies a '
@@ -675,11 +676,23 @@ def _gwas_tendency(father, mother, tid, gates):
             continue
         ps.insert(j, r['pos'])
         w = (-r['or_beta'] if 'decrease' in r['ci'] else r['or_beta']) if u else math.log(r['or_beta'])
-        items.append({'chrom': r['chrom'], 'pos': r['pos'], 'ref': r['ref'], 'risk_allele': r['risk_allele'],
-                      'raf': r['raf'], 'w': w})
+        items.append({'chrom': r['chrom'], 'pos': r['pos'], 'rsid': r['rsid'], 'ref': r['ref'],
+                      'risk_allele': r['risk_allele'], 'raf': r['raf'], 'w': w})
         if len(items) == MAX_SITES:
             break
-    items = ai._open_sites(db, items, [gates])  # nothing at loci behind a locked section (e.g. APOE among LDL hits)
+    # nothing at loci behind a locked section (e.g. APOE among LDL hits)
+    return label, None, st, ai._open_sites(db, items, [gates]), beta
+
+
+def _gwas_tendency(father, mother, tid, gates):
+    """A tendency built from the GWAS study of the trait with the most usable associations (gwas_sites), the reference
+    from the risk-allele frequencies the study reported (Hardy-Weinberg), the same exact transmission maths as the
+    curated scores."""
+    from . import explorer, kb
+    db = kb.connect()
+    label, lock, st, items, beta = gwas_sites(db, tid, gates)
+    if lock:
+        return {'id': tid, 'trait': label, 'locked': lock}
     calls = []
     for g in (father, mother):
         mine = [dict(i) for i in items]
