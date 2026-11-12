@@ -2,7 +2,7 @@
 numbers from Mendel's own results, so the p-values and the charts come from Mendel, not from the model.
 
 run(test, args) -> one test's numbers, a plain-words summary and a chart for the page (`figure`, drawn by Figure in
-web/src/figures.jsx: kind bar | xy | strip | forest, series of points, reference lines). Exact tests where they are cheap
+web/src/figures.tsx: kind bar | xy | strip | forest, series of points, reference lines). Exact tests where they are cheap
 (binomial, Poisson, Fisher, Mann-Whitney by enumerating relabellings), otherwise the usual large-sample approximations,
 each named in its result. ai_figure() checks a chart the model draws from its look-ups. The incomplete gamma and beta
 functions follow Numerical Recipes (3rd ed., §6.2 and §6.4); tests/test_stats.py checks them against SciPy.

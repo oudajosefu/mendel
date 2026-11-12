@@ -59,6 +59,8 @@ All notable changes to Mendel are recorded here. The format follows
   command without a virtual environment to manage.
 - Every function in the Python code is annotated with types, which Astral's [ty](https://docs.astral.sh/ty/) checks
   (and ruff that none is left out), in CI too.
+- The web UI is written in strict TypeScript: `npm run build` type-checks it before Vite builds it, and the Markdown
+  check is `node tests/md_check.ts` (Node.js 22.18 or newer).
 
 ### Fixed
 
@@ -76,7 +78,7 @@ All notable changes to Mendel are recorded here. The format follows
 - Ask AI answers show Markdown the way models write it: points nest under their item by indentation, numbered lists
   keep counting across blank lines and sub-points instead of starting again at 1, bold works around a star allele
   (`**CYP2C19*2**`), and quotes, code blocks, smaller headings, rules, table column alignment and line breaks show as
-  such instead of as raw symbols. `node tests/md_check.mjs` checks the renderer, in CI too.
+  such instead of as raw symbols. `node tests/md_check.ts` checks the renderer, in CI too.
 
 ## [0.1.0] - 2026-11-04
 

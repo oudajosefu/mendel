@@ -45,19 +45,23 @@ To keep your own genomes apart from a development checkout, point Mendel at othe
 
 ### The web UI
 
-The UI is React in `web/src` (`App.jsx` holds the shell and the routes, `pages/` a file per area, `store.js` the state
-that outlives a page: the genomes, the opt-ins and Ask AI's conversations). Vite builds it into `web/dist`, which
-`mendel serve` serves. To change it you need Node.js 20.19 or newer:
+The UI is React and TypeScript in `web/src` (`App.tsx` holds the shell and the routes, `pages/` a file per area,
+`store.ts` the state that outlives a page: the genomes, the opt-ins and Ask AI's conversations). Vite builds it into
+`web/dist`, which `mendel serve` serves. To change it you need Node.js 22.18 or newer:
 
 ```bash
 cd web
 npm ci            # the build tools, into web/node_modules
 npm run dev       # the UI with hot reload at http://127.0.0.1:5173, over the API of a running mendel serve
-npm run build     # writes web/dist: commit it with your change
+npm run build     # type-checks the UI (tsc -b), then writes web/dist: commit it with your change
 ```
 
+The TypeScript is strict (`web/tsconfig.app.json`). JSON from the API is typed `Json` (in `store.ts`), as loosely as
+the Python side types it; the state, props and helpers have exact types. `npm run dev` only strips the types, so it
+shows a page whatever its type errors: `npm run build` and your editor report them.
+
 `npm run dev` uses the API of `mendel serve` on its default port; for one started with `--port 8800`, run
-`MENDEL_API=http://127.0.0.1:8800 npm run dev`. A sensitive section stays behind `<Gate>` (in `web/src/ui.jsx`), in
+`MENDEL_API=http://127.0.0.1:8800 npm run dev`. A sensitive section stays behind `<Gate>` (in `web/src/ui.tsx`), in
 every place it can appear.
 
 ## Checks
@@ -68,8 +72,8 @@ Run these before opening a pull request. CI runs the same on Linux and macOS.
 uv run python -m unittest                              # unit tests: no genomes or reference data needed
 uv run ruff check .                                    # lint, including that every function is annotated
 uv run ty check                                        # type-check the Python code
-npm run build --prefix web && git status -s web/dist   # the UI builds, and the committed web/dist is up to date
-node tests/md_check.mjs                                # Ask AI's Markdown renderer and its chromosome links
+npm run build --prefix web && git status -s web/dist   # the UI type-checks and builds, and web/dist is up to date
+node tests/md_check.ts                                 # Ask AI's Markdown renderer and its chromosome links
 uv run python -B -m mendel.ai_claude                   # Ask AI's loop against a scripted model, no API calls
 ```
 

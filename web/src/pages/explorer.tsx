@@ -1,19 +1,21 @@
 // The genome explorer: search, and a gene's or condition's page with the person's own variants there (a variant or a
 // region opens in the chromosome view).
 import { useState } from 'react';
-import { Chip, site } from '../chromosomes.jsx';
-import { S, api, apoeLocus, apoeTrait, consented, needs, person, personName, useApp, useGenome, useLoad } from '../store.js';
-import { AskLink, Badge, Ext, Gate, Join, Loaded, VariantTable } from '../ui.jsx';
-import { asList, pct } from '../util.js';
+import { Chip, site } from '../chromosomes.tsx';
+import { S, api, apoeLocus, apoeTrait, consented, needs, person, personName, useApp, useGenome, useLoad } from '../store.ts';
+import { AskLink, Badge, Ext, Gate, Join, Loaded, VariantTable } from '../ui.tsx';
+import { asList, pct } from '../util.ts';
+import type { Json } from '../store.ts';
+import type { PageProps } from '../ui.tsx';
 
 const EXAMPLES = ['cystic fibrosis', 'thalassemia', 'familial mediterranean fever', 'breast cancer', 'lactose intolerance', 'hearing loss'];
 
-export function ExplorePage({ q }) {
+export function ExplorePage({ q }: PageProps) {
   useApp();
   const query = q.get('q') || '', [text, setText] = useState(query);
   const s = useLoad(() => query ? api(`/search?q=${encodeURIComponent(query)}`) : null, [query]);
   const g = S.person || '';
-  const href = h => h.kind === 'gene' ? `#/gene/${encodeURIComponent(h.key)}?genome=${g}`
+  const href = (h: Json) => h.kind === 'gene' ? `#/gene/${encodeURIComponent(h.key)}?genome=${g}`
     : h.kind === 'condition' || h.kind === 'trait' ? `#/condition/${encodeURIComponent(h.key)}?genome=${g}`
     : h.kind === 'variant' || h.kind === 'region' ? `#/chromosomes/${encodeURIComponent(h.key)}?genome=${g}` : '#/explore';
   return <>
@@ -25,25 +27,25 @@ export function ExplorePage({ q }) {
       <button className="btn">Search</button></form>
     <div className="pill-tabs" style={{ marginTop: 12 }}>{EXAMPLES.map(x => <a key={x} href={`#/explore?q=${encodeURIComponent(x)}`} className={x === query ? 'on' : undefined}>{x}</a>)}</div>
     {query && (s.error ? <div className="callout bad">{s.error.message}</div> : !('data' in s) ? <p className="muted">Loading…</p>
-      : s.data.length ? <div className="card">{s.data.map((h, i) => <a key={i} className="hit" href={href(h)}><Badge>{h.kind}</Badge> <b>{h.label}</b><br /><small className="muted">{h.snippet || ''}</small></a>)}</div>
+      : s.data.length ? <div className="card">{s.data.map((h: Json, i: number) => <a key={i} className="hit" href={href(h)}><Badge>{h.kind}</Badge> <b>{h.label}</b><br /><small className="muted">{h.snippet || ''}</small></a>)}</div>
       : <div className="empty">No matches. Try a gene symbol (e.g. CFTR), a condition (e.g. "thalassemia") or an rsID.</div>)}
   </>;
 }
 
-const links = l => <Join items={Object.entries(l || {}).map(([k, u]) => <Ext href={u}>{k}</Ext>)} />;
-const Gencc = ({ cls, rank }) => cls ? <Badge kind={rank != null && rank <= 2 ? 'good' : rank === 3 ? 'info' : rank != null && rank >= 7 ? 'bad' : 'warn'}>{cls}</Badge> : null;
-const coding = v => /missense|stop|frameshift|splice_(donor|acceptor)|inframe|start_lost/.test(v.consequence || '');
-const Summary = ({ info, fallback }) => <p className="lead">{info.summary || fallback || ''}
+const links = (l: Record<string, string> | null | undefined) => <Join items={Object.entries(l || {}).map(([k, u]) => <Ext href={u}>{k}</Ext>)} />;
+const Gencc = ({ cls, rank }: { cls?: string | null; rank?: number | null }) => cls ? <Badge kind={rank != null && rank <= 2 ? 'good' : rank === 3 ? 'info' : rank != null && rank >= 7 ? 'bad' : 'warn'}>{cls}</Badge> : null;
+const coding = (v: Json) => /missense|stop|frameshift|splice_(donor|acceptor)|inframe|start_lost/.test(v.consequence || '');
+const Summary = ({ info, fallback }: { info: Json; fallback?: string | null }) => <p className="lead">{info.summary || fallback || ''}
   {info.summary_url && <> <Ext href={info.summary_url}>{info.summary_source || 'source'}</Ext></>}</p>;
 
-export function GenePage({ args: [sym], q }) {
+export function GenePage({ args: [sym], q }: PageProps) {
   useApp();
   const gid = useGenome(q);
   const s = useLoad(() => api(`/gene/${encodeURIComponent(sym)}?genome=${encodeURIComponent(gid)}`), [sym, gid]);
   return <Loaded s={s}>{g => <Gene g={g} sym={sym} gid={gid} />}</Loaded>;
 }
 
-function Gene({ g, sym, gid }) {
+function Gene({ g, sym, gid }: { g: Json; sym: string; gid: string }) {
   const info = g.gene || {}, symbol = info.symbol || sym;
   // each variant follows its own gene's flag (a neighbouring cancer gene's variants stay behind the health opt-in)
   const mine = asList(g.items).filter(v => !needs(v.sensitive, apoeLocus(v.chrom, v.pos)));
@@ -79,13 +81,13 @@ function Gene({ g, sym, gid }) {
   </>;
 }
 
-function GeneTrack({ g, vs }) {
+function GeneTrack({ g, vs }: { g: Json; vs: Json[] }) {
   const t = g.transcript;
   if (!t || !asList(t.exons).length) return null;
-  const start = t.start, end = t.end, W = 900, x = p => 10 + ((p - start) / Math.max(1, end - start)) * (W - 20);
+  const start = t.start, end = t.end, W = 900, x = (p: number) => 10 + ((p - start) / Math.max(1, end - start)) * (W - 20);
   return <div className="card"><div className="svgwrap"><svg viewBox={`0 0 ${W} 72`} width="100%" role="img" aria-label="Gene structure with variants">
     <line x1="10" y1="50" x2={W - 10} y2="50" stroke="var(--faint)" />
-    {t.exons.map(([a, b], i) => <rect key={`e${i}`} x={x(a)} y="44" width={Math.max(1.5, x(b) - x(a))} height="12" fill="var(--c1)" fillOpacity=".45" />)}
+    {t.exons.map(([a, b]: [number, number], i: number) => <rect key={`e${i}`} x={x(a)} y="44" width={Math.max(1.5, x(b) - x(a))} height="12" fill="var(--c1)" fillOpacity=".45" />)}
     {asList(t.cds).map(([a, b], i) => <rect key={`c${i}`} x={x(a)} y="40" width={Math.max(1.5, x(b) - x(a))} height="20" fill="var(--c1)" />)}
     {vs.filter(v => v.pos >= start && v.pos <= end).map((v, i) => {
       const plp = v.clinvar?.plp, col = plp ? 'var(--bad)' : coding(v) ? 'var(--c2)' : 'var(--faint)';
@@ -99,9 +101,9 @@ function GeneTrack({ g, vs }) {
       <span><i style={{ background: 'var(--bad)' }} />ClinVar pathogenic/likely pathogenic</span></div></div>;
 }
 
-function GwasTable({ rows }) {
+function GwasTable({ rows }: { rows: Json[] }) {
   // copies at the APOE locus (e.g. rs429358/rs7412 under any lipid trait) or for dementia traits need the APOE opt-in
-  const masked = r => needs(false, apoeLocus(r.chrom, r.pos) || apoeTrait(r.trait || r.efo_label));
+  const masked = (r: Json) => needs(false, apoeLocus(r.chrom, r.pos) || apoeTrait(r.trait || r.efo_label));
   return <><div className="scroll"><table><thead><tr><th>Trait</th><th>Variant</th><th>Risk allele</th><th>Your copies</th><th>Effect</th><th>p-value</th><th>Study</th></tr></thead><tbody>
     {asList(rows).slice(0, 200).map((r, i) => <tr key={i}><td>{r.trait || r.efo_label}</td><td className="mono">{r.litvar ? <Ext href={r.litvar}>{r.rsid}</Ext> : r.rsid} <Chip target={site(r)} name={r.rsid || `${r.chrom}:${r.pos}`} /></td><td className="mono">{r.risk_allele}</td>
       <td>{masked(r) ? <small className="muted">hidden (APOE opt-in)</small> : <>{r.risk_count ?? '—'}{r.note && <> <small className="muted">{r.note}</small></>}</>}</td>
@@ -110,9 +112,9 @@ function GwasTable({ rows }) {
     <p className="muted">Each association is a small statistical effect found in large studies; one variant rarely matters much on its own.</p></>;
 }
 
-const STATUS = { variant_noted: ['variant noted', 'warn'], not_found: ['nothing found', 'good'], partly_assessed: ['partly assessed', 'warn'], not_assessed: ['not assessed', ''], not_scanned: ['not scanned', ''] };
+const STATUS: Record<string, [label: string, kind: string]> = { variant_noted: ['variant noted', 'warn'], not_found: ['nothing found', 'good'], partly_assessed: ['partly assessed', 'warn'], not_assessed: ['not assessed', ''], not_scanned: ['not scanned', ''] };
 
-export function ConditionPage({ args: [cid], q }) {
+export function ConditionPage({ args: [cid], q }: PageProps) {
   useApp();
   const gid = useGenome(q);
   const s = useLoad(() => api(`/condition/${encodeURIComponent(cid)}?genome=${encodeURIComponent(gid)}`), [cid, gid]);
@@ -121,7 +123,7 @@ export function ConditionPage({ args: [cid], q }) {
     const hidden = needs(info.sensitive, apoeTrait(info.name));  // the consent still missing, if any
     // each gene and variant also follows its own flag: a non-sensitive condition can list sensitive genes (e.g. BRCA2).
     // The gate depends only on these public flags, so its presence reveals nothing about the person.
-    const lockOf = x => hidden || needs(x.sensitive, x.symbol === 'APOE');
+    const lockOf = (x: Json) => hidden || needs(x.sensitive, x.symbol === 'APOE');
     const genes = asList(c.genes), lock = hidden || genes.map(lockOf).find(Boolean);
     const items = asList(c.items).filter(v => !needs(v.sensitive, apoeLocus(v.chrom, v.pos)));
     return <>

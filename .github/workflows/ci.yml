@@ -31,7 +31,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
         with:
           node-version: 26
-      - name: Build the web UI and check that the committed build matches it
+      - name: Type-check and build the web UI, and check that the committed build matches it
         run: |
           npm ci --prefix web
           npm run build --prefix web
@@ -41,7 +41,7 @@ jobs:
             exit 1
           fi
       - name: Check Ask AI's Markdown renderer and its links to the chromosome view
-        run: node tests/md_check.mjs
+        run: node tests/md_check.ts
 
   test:
     name: test (${{ matrix.os }}, Python ${{ matrix.python }})

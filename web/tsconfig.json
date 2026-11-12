@@ -1,0 +1,6 @@
+{
+  // `npm run build` type-checks both projects (tsc -b) before Vite builds the UI; Vite itself only strips the types.
+  // tsconfig.app.json: the UI in src/. tsconfig.node.json: what Node runs, vite.config.ts and tests/md_check.ts.
+  "files": [],
+  "references": [{ "path": "./tsconfig.app.json" }, { "path": "./tsconfig.node.json" }]
+}

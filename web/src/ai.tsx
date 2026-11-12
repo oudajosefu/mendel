@@ -5,35 +5,54 @@
 // turn object; each turn shows what the AI checked, its answer with figures, where the genes and variants it names are on
 // the chromosomes, and its sources.
 import { memo, useLayoutEffect, useRef } from 'react';
-import { aiAgreed } from './access.jsx';
-import { AnswerMap, resolvePlaces } from './chromosomes.jsx';
-import { Figure } from './figures.jsx';
-import { md, mdBlocks } from './md.js';
-import { linkAnswer } from './places.js';
-import { S, aiWhere, emit, store, toast, useApp } from './store.js';
-import { Badge, Boundary, Ext } from './ui.jsx';
-import { clip } from './util.js';
+import type { MouseEvent, ToggleEvent } from 'react';
+import { aiAgreed } from './access.tsx';
+import { AnswerMap, resolvePlaces } from './chromosomes.tsx';
+import { Figure } from './figures.tsx';
+import { md, mdBlocks } from './md.ts';
+import { linkAnswer } from './places.ts';
+import type { Locus } from './places.ts';
+import { S, aiWhere, emit, store, toast, useApp } from './store.ts';
+import type { Json } from './store.ts';
+import { Badge, Boundary, Ext } from './ui.tsx';
+import { clip } from './util.ts';
 
-export const newTurn = (q, who) => ({ q, who: who.join(), where: aiWhere(), steps: [], live: '', answer: '', draft: '', reads: [], cites: new Map(),
+// a conversation (S.ask or S.plan), which is also the channel its turns repaint on
+type Conv = 'ask' | 'plan';
+// A question and its answer as the stream fills it in (onEvent). who: the genomes asked about, joined by commas; where:
+// the provider asked (aiWhere); live: the text coming in; draft: the answer before the review; cites: url -> numbered
+// citation; rev: bumped at each repaint; ui: the sections the reader opened or closed; job: the server's id for the
+// question, to go on with it. Its steps, sources, figures, usage (spent) and summary (meta) come from the server's
+// events and stay JSON. The page that asks adds the mode, the couple (key), the consents it goes on with, and what a
+// 'planner' event does.
+export interface AskTurn {
+  q: string; who: string; where: string; steps: Json[]; live: string; answer: string; draft: string; reads: Json[];
+  cites: Map<string, Json>; searched: number; status: 'running' | 'done' | 'error' | 'stopped' | 'refused'; meta: Json; rev: number;
+  error?: string | null; job?: string | null; stop?: string | null; spent?: Json; unverified?: string[] | null; figs?: Json[];
+  loci?: Locus[]; added?: string[]; ui?: Record<string, boolean>;
+  mode?: string; key?: string; consents: () => Json; onPlanner?: (item: Json) => void;
+}
+
+export const newTurn = (q: string, who: string[]): Omit<AskTurn, 'consents'> => ({ q, who: who.join(), where: aiWhere(), steps: [], live: '', answer: '', draft: '', reads: [], cites: new Map(),
   searched: 0, status: 'running', meta: {}, rev: 0 });
 
 // the depth and model the pickers show (saved in this browser), shared by the Ask page and the couple planner's panel
-export function aiChoice() {
-  const st = S.aiStatus, pv = st.providers[st.provider] || {}, models = pv.models || [];
+export function aiChoice(): { depth: string; model: string | undefined } {
+  const st = S.aiStatus!, pv = st.providers[st.provider] || {}, models = pv.models || [];
   const d = store.get('ai:depth'), want = store.get(`ai:model:${st.provider}`) || pv.default_model;
-  return { depth: st.depths.some(x => x.id === d) ? d : st.default_depth, model: models.some(m => m.id === want) ? want : models[0]?.id };
+  return { depth: st.depths.some((x: Json) => x.id === d) ? d : st.default_depth, model: models.some((m: Json) => m.id === want) ? want : models[0]?.id };
 }
-export function AiOpts({ id }) {
+export function AiOpts({ id }: { id: string }) {
   useApp();
-  const st = S.aiStatus, pv = st.providers[st.provider] || {}, models = pv.models || [], { depth, model } = aiChoice();
-  const d = st.depths.find(x => x.id === depth) || st.depths[0], m = models.find(x => x.id === model);
+  const st = S.aiStatus!, pv = st.providers[st.provider] || {}, models = pv.models || [], { depth, model } = aiChoice();
+  const d = st.depths.find((x: Json) => x.id === depth) || st.depths[0], m = models.find((x: Json) => x.id === model);
   return <>
     <div className="row ask-opts"><span className="k">Depth</span>
-      <div className="seg" role="radiogroup" aria-label="Depth">{st.depths.map(x => <label key={x.id} title={x.note}>
+      <div className="seg" role="radiogroup" aria-label="Depth">{st.depths.map((x: Json) => <label key={x.id} title={x.note}>
         <input type="radio" name={`${id}-depth`} value={x.id} checked={x.id === depth} onChange={() => { store.set('ai:depth', x.id); emit(); }} /><span>{x.label}</span></label>)}</div>
       {models.length > 0 && <><label className="k" htmlFor={`${id}-model`}>Model</label>
         <select id={`${id}-model`} value={model} onChange={e => { store.set(`ai:model:${st.provider}`, e.target.value); emit(); }}>
-          {models.map(x => <option key={x.id} value={x.id}>{x.label}</option>)}</select></>}</div>
+          {models.map((x: Json) => <option key={x.id} value={x.id}>{x.label}</option>)}</select></>}</div>
     <p className="muted">{d.note}. {pv.priced ? `Stops at about $${d.cap} of API credit.` : `Up to ${d.tools} genome look-ups.`}{m?.note ? ` ${m.label}: ${m.note}.` : ''}</p>
   </>;
 }
@@ -41,14 +60,14 @@ export function AiOpts({ id }) {
 // ------------------------------------------------------------------ streaming
 
 // streams one answer into a conversation (S.ask or S.plan); the turn's own Stop button aborts it
-export async function streamAnswer(conv, t, body) {
+export async function streamAnswer(conv: Conv, t: AskTurn, body: Json): Promise<void> {
   const c = S[conv];
   let i = c.turns.indexOf(t);  // a turn that goes on (body.resume) streams into its own card
   if (i < 0) {
     i = c.turns.push(t) - 1;
     requestAnimationFrame(() => {  // drawn by now: into view, clear of the sticky top bar however it wraps
       const el = document.getElementById(`${conv}-turn-${i}`);
-      if (el && conv === 'ask') el.style.scrollMarginTop = `${document.querySelector('.top').offsetHeight + 16}px`;
+      if (el && conv === 'ask') el.style.scrollMarginTop = `${document.querySelector<HTMLElement>('.top')!.offsetHeight + 16}px`;
       el?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
     });
   }
@@ -60,7 +79,7 @@ export async function streamAnswer(conv, t, body) {
   try {
     const r = await fetch('/api/ai/ask', { method: 'POST', signal: ctrl.signal, headers: { 'X-Mendel': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     if (!r.ok) { let m = r.statusText; try { m = (await r.json()).error || m; } catch { /* not JSON */ } if (r.status === 404) t.job = null; throw new Error(m); }
-    const reader = r.body.getReader(), dec = new TextDecoder();
+    const reader = r.body!.getReader(), dec = new TextDecoder();
     let buf = '';
     for (;;) {
       const { value, done } = await reader.read();
@@ -71,7 +90,7 @@ export async function streamAnswer(conv, t, body) {
       if (!frame) frame = requestAnimationFrame(paint);
     }
     if (t.status === 'running') { t.status = t.answer ? 'done' : 'error'; if (!t.answer) t.error = 'The answer stopped unexpectedly.'; }
-  } catch (e) {
+  } catch (e: any) {
     ctrl.abort();  // a broken stream is closed too, so Mendel stops the question at its next step, ready to go on
     t.status = e.name === 'AbortError' ? 'stopped' : 'error';
     // TypeError: the browser lost the stream (Safari: "Error in input stream", Chrome: "network error")
@@ -84,7 +103,7 @@ export async function streamAnswer(conv, t, body) {
   if (await resolvePlaces(t)) paint();  // the genes and variants the answer names beyond what the AI looked up
 }
 
-function onEvent(t, e) {
+function onEvent(t: AskTurn, e: Json) {
   const last = () => t.steps[t.steps.length - 1];
   switch (e.type) {
     case 'text': t.live += e.text; break;
@@ -105,7 +124,7 @@ function onEvent(t, e) {
       break;
     case 'cite':
       for (const x of e.refs) if (!t.cites.has(x.url)) t.cites.set(x.url, { n: t.cites.size + 1, ...x });
-      t.live += e.refs.map(x => ` [${t.cites.get(x.url).n}](${x.url})`).join('');
+      t.live += e.refs.map((x: Json) => ` [${t.cites.get(x.url)!.n}](${x.url})`).join('');
       break;
     case 'turn':
       if (e.kind === 'final') { t.answer = t.live; t.stop = e.stop; }
@@ -139,7 +158,7 @@ function onEvent(t, e) {
 }
 
 // go on with a question that stopped (an error, a lost connection, Stop): Mendel kept its transcript for an hour
-function resumeAnswer(conv, i) {
+function resumeAnswer(conv: Conv, i: number) {
   const c = S[conv], t = c?.turns[i];
   if (!t?.job || c.running || !aiAgreed(t.who.split(','), () => resumeAnswer(conv, i))) return;
   streamAnswer(conv, t, { resume: t.job, provider: S.aiStatus?.provider, ...t.consents() });
@@ -147,9 +166,9 @@ function resumeAnswer(conv, i) {
 
 const FIG_MARK = /^[ \t]*\{\{figure (\d+)\}\}[ \t]*$/gm;
 // copy an answer as formatted text for notes, emails or documents, with its Markdown as the plain text
-function copyAnswer(a) {
+function copyAnswer(a: string) {
   const done = () => toast('Answer copied'), failed = () => toast('Could not copy the answer');
-  const html = md(a.replace(FIG_MARK, '')).replace(/\{\{figure (\d+)\}\}/g, 'Figure $1'), blob = (s, type) => new Blob([s], { type });
+  const html = md(a.replace(FIG_MARK, '')).replace(/\{\{figure (\d+)\}\}/g, 'Figure $1'), blob = (s: string, type: string) => new Blob([s], { type });
   try {  // created and written in the click itself: Safari allows the clipboard only there
     (window.ClipboardItem ? navigator.clipboard.write([new ClipboardItem({ 'text/html': blob(html, 'text/html'), 'text/plain': blob(a, 'text/plain') })])
       : navigator.clipboard.writeText(a)).then(done, failed);
@@ -159,14 +178,16 @@ function copyAnswer(a) {
 // ------------------------------------------------------------------ the conversation on screen
 
 // a {{figure N}} inside a sentence becomes a link that scrolls to the figure (not a #hash: that is the page's route)
-const figureRefs = (html, conv, i) => html.replace(/\{\{figure (\d+)\}\}/g, (m, n) => `<a href="#" data-fig-ref="fig-${conv}-${i}-${n}">Figure ${n}</a>`);
-const toFigure = e => {
-  const a = e.target.closest('[data-fig-ref]');
-  if (a) { e.preventDefault(); document.getElementById(a.dataset.figRef)?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+const figureRefs = (html: string, conv: Conv, i: number) => html.replace(/\{\{figure (\d+)\}\}/g, (_m, n) => `<a href="#" data-fig-ref="fig-${conv}-${i}-${n}">Figure ${n}</a>`);
+const toFigure = (e: MouseEvent<HTMLDivElement>) => {
+  const a = (e.target as Element).closest<HTMLElement>('[data-fig-ref]');
+  if (a) { e.preventDefault(); document.getElementById(a.dataset.figRef!)?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
 };
+// a run of an answer: its HTML, or a figure it places between two runs
+type Run = { html: string; fig?: undefined } | { fig: Json; html?: undefined };
 // the answer as runs of Markdown and the figures it places on lines of their own ({{figure N}}); ids: those placed
-function placeFigures(src, figs, conv, i) {
-  const ids = new Set(), chunks = [];
+function placeFigures(src: string, figs: Json[], conv: Conv, i: number) {
+  const ids = new Set<number>(), chunks: Run[] = [];
   let html = '';
   for (const b of mdBlocks(String(src || '').replace(FIG_MARK, '\n\n{{figure $1}}\n\n'))) {
     const n = b.match(/^<p>\{\{figure (\d+)\}\}<\/p>$/)?.[1], f = n && figs.find(x => x.n === +n);
@@ -181,28 +202,28 @@ function placeFigures(src, figs, conv, i) {
   return { chunks, ids };
 }
 // while it streams, the cursor sits at the end of the text: inside the last paragraph, item or code block
-const caret = h => h.replace(/(?:<\/(?:p|li|ul|ol|h[34]|blockquote|code|pre)>)*$/, '<span class="caret" aria-hidden="true"></span>$&');
+const caret = (h: string) => h.replace(/(?:<\/(?:p|li|ul|ol|h[34]|blockquote|code|pre)>)*$/, '<span class="caret" aria-hidden="true"></span>$&');
 const Caret = () => <span className="caret" aria-hidden="true" />;
 
-export function Thread({ conv }) {
+export function Thread({ conv }: { conv: Conv }) {
   useApp(conv);
   return <div id={`${conv}-thread`}>{S[conv].turns.map((t, i) => <Turn key={i} t={t} i={i} conv={conv} rev={t.rev} st={S.aiStatus} />)}</div>;
 }
 
 // one question and its answer; it re-renders when the stream repaints it (rev)
-const Turn = memo(function Turn({ t, i, conv, st }) {
-  const log = useRef(), tail = useRef(true), drawn = useRef({});
+const Turn = memo(function Turn({ t, i, conv, st }: { t: AskTurn; i: number; conv: Conv; rev: number; st: Json | null }) {
+  const log = useRef<HTMLOListElement>(null), tail = useRef(true), drawn = useRef<Record<string, boolean>>({});
   // the steps log keeps following the newest step, unless the reader scrolled back in it
   useLayoutEffect(() => { if (log.current && tail.current) log.current.scrollTop = log.current.scrollHeight; });
   // sections the reader opened or closed stay that way (a toggle event that only follows what was drawn is not theirs)
-  const open = (k, dflt) => (drawn.current[k] = (t.ui && k in t.ui) ? t.ui[k] : dflt);
-  const keep = k => e => { if (e.currentTarget.open !== drawn.current[k]) (t.ui ||= {})[k] = e.currentTarget.open; };
-  const icon = s => s.kind === 'tool' ? (!s.done ? <span className="spin" /> : s.error ? '!' : '✓') : s.kind === 'web' ? '↗' : s.kind === 'phase' ? '↻' : '·';
+  const open = (k: string, dflt: boolean) => (drawn.current[k] = (t.ui && k in t.ui) ? t.ui[k] : dflt);
+  const keep = (k: string) => (e: ToggleEvent<HTMLDetailsElement>) => { if (e.currentTarget.open !== drawn.current[k]) (t.ui ||= {})[k] = e.currentTarget.open; };
+  const icon = (s: Json) => s.kind === 'tool' ? (!s.done ? <span className="spin" /> : s.error ? '!' : '✓') : s.kind === 'web' ? '↗' : s.kind === 'phase' ? '↻' : '·';
   const tools = t.steps.filter(s => s.kind === 'tool').length, web = t.steps.filter(s => s.kind === 'web').length;
   const running = t.status === 'running', body = t.answer || t.live, streaming = !t.answer;
   const { chunks, ids } = placeFigures(body, t.figs || [], conv, i), rest = (t.figs || []).filter(f => !ids.has(f.n));
   const m = t.meta || {}, u = m.usage || {}, pv = st?.providers?.[m.provider] || {};
-  const cost = m.usage ? [(pv.models || []).find(x => x.id === m.model)?.label || m.model, (st?.depths || []).find(d => d.id === m.depth)?.label,
+  const cost = m.usage ? [(pv.models || []).find((x: Json) => x.id === m.model)?.label || m.model, (st?.depths || []).find((d: Json) => d.id === m.depth)?.label,
     `${Math.floor(m.seconds / 60)}:${String(m.seconds % 60).padStart(2, '0')} min`, `${m.tools} genome look-up${m.tools === 1 ? '' : 's'}`,
     u.searches ? `${u.searches} web search${u.searches === 1 ? '' : 'es'}` : '',
     m.priced ? `≈ $${(u.cost || 0).toFixed(2)}` : `${((u.input || 0) + (u.cache_read || 0) + (u.cache_write || 0)).toLocaleString()} tokens in, ${(u.output || 0).toLocaleString()} out`,
@@ -211,11 +232,11 @@ const Turn = memo(function Turn({ t, i, conv, st }) {
   const linked = [...(t.answer || '').matchAll(/\[([^\]]+)\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\)/g)].filter(x => !/^\d+$/.test(x[1])).map(x => ({ title: x[1], url: x[2] }));
   const refs = [...new Map([...linked, ...t.cites.values(), ...t.reads].map(x => [x.url, x])).values()].filter(x => /^https?:\/\//i.test(x.url));
   const un = t.unverified || [], one = un.length === 1, copy = t.answer && !running;
-  const fig = f => <Figure key={f.n} f={f} id={`fig-${conv}-${i}-${f.n}`} />;
+  const fig = (f: Json) => <Figure key={f.n} f={f} id={`fig-${conv}-${i}-${f.n}`} />;
   // the first mention of each gene and variant opens it on its chromosome; the map lists the same places (said). They
   // are extras: a fault in them leaves the answer as it is
-  const said = new Set(), who = t.who.split(',')[0], link = h => { try { return linkAnswer(h, t.loci, who, said); } catch { return h; } };
-  const runs = chunks.map(c => c.fig ? c : { html: link(c.html) });
+  const said = new Set<string>(), who = t.who.split(',')[0], link = (h: string) => { try { return linkAnswer(h, t.loci, who, said); } catch { return h; } };
+  const runs: Run[] = chunks.map(c => c.fig ? c : { html: link(c.html) });
   return <div className="card ask-turn" id={`${conv}-turn-${i}`}>
     <div className="ask-q">{t.q}</div>
     {t.mode === 'exploratory' && <p className="small"><Badge kind="warn">✦ Exploratory: hypotheses beyond the literature, tested on the genomes</Badge></p>}
@@ -227,10 +248,10 @@ const Turn = memo(function Turn({ t, i, conv, st }) {
       : running ? <p className="muted"><span className="spin" /> Thinking…</p> : null}
     {t.draft && <details open={open('draft', false)} onToggle={keep('draft')}><summary>Draft before the review</summary>
       <div className="answer" onClick={toFigure} dangerouslySetInnerHTML={{ __html: figureRefs(md(t.draft), conv, i) }} /></details>}
-    {t.added?.length > 0 && <p className="callout good small">Added to the planner: {t.added.join(', ')}</p>}
+    {!!t.added?.length && <p className="callout good small">Added to the planner: {t.added.join(', ')}</p>}
     {body && <div className="answer" onClick={toFigure}>
       {runs.map((c, k) => c.fig ? fig(c.fig) : <div key={`h${k}`} className="md" dangerouslySetInnerHTML={{ __html: streaming && k === runs.length - 1 ? caret(c.html) : c.html }} />)}
-      {streaming && (!runs.length || runs.at(-1).fig) && <Caret />}</div>}
+      {streaming && (!runs.length || runs.at(-1)!.fig) && <Caret />}</div>}
     {t.answer && !running && <Boundary quiet><AnswerMap loci={t.loci} said={said} who={who} open={open('map', true)} onToggle={keep('map')} /></Boundary>}
     {rest.length > 0 && <div className="figs">{body && <h3>{ids.size ? 'More figures' : 'Figures'}</h3>}{rest.map(fig)}</div>}
     {running && <div className="row turn-foot"><button type="button" className="btn ghost small" onClick={() => S[conv].running?.abort()}>Stop</button></div>}

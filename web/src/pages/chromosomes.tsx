@@ -1,14 +1,17 @@
 // The Chromosomes page: a person's genome laid out as its chromosomes, with where their results sit (#/chromosomes), and
 // one chromosome or a stretch of it in the viewer (#/chromosomes/<a chromosome, band, gene, rsID or chrom:start-end>).
-import { Chip, Karyogram, MODULE, openChromosome, unlocked, useChromosomes } from '../chromosomes.jsx';
-import { api, person, readyGenomes, useApp, useGenome, useLoad } from '../store.js';
-import { Loaded } from '../ui.jsx';
-import { clip } from '../util.js';
-import { Viewer } from '../viewer.jsx';
+import type { FormEvent } from 'react';
+import { Chip, Karyogram, MODULE, openChromosome, unlocked, useChromosomes } from '../chromosomes.tsx';
+import { api, person, readyGenomes, useApp, useGenome, useLoad } from '../store.ts';
+import type { Genome, Json } from '../store.ts';
+import { Loaded } from '../ui.tsx';
+import type { PageProps } from '../ui.tsx';
+import { clip } from '../util.ts';
+import { Viewer } from '../viewer.tsx';
 
-const LOCKED = { health: 'health findings', apoe: 'APOE', roh: 'homozygosity' };
+const LOCKED: Record<string, string> = { health: 'health findings', apoe: 'APOE', roh: 'homozygosity' };
 
-export function ChromosomesPage({ args: [loc], q }) {
+export function ChromosomesPage({ args: [loc], q }: PageProps) {
   useApp();
   // the address's genome, else the header's person (a remembered person may have been deleted since)
   const gid = useGenome(q), ready = readyGenomes(), g = ready.find(x => x.id === gid) || ready.find(x => x.id === person()?.id) || ready[0];
@@ -17,10 +20,10 @@ export function ChromosomesPage({ args: [loc], q }) {
   return <Karyotype g={g} />;
 }
 
-function Karyotype({ g }) {
+function Karyotype({ g }: { g: Genome }) {
   const cs = useChromosomes(), gates = unlocked(g.id).join(',');  // results behind an opt-in are marked only once it is unlocked
-  const s = useLoad(() => api(`/chromosomes/marks?genome=${encodeURIComponent(g.id)}&unlocked=${gates}`), [g.id, gates]);
-  const find = e => { e.preventDefault(); const t = new FormData(e.currentTarget).get('q').trim(); if (t) openChromosome(t, { genome: g.id }); };
+  const s = useLoad(() => api<Json>(`/chromosomes/marks?genome=${encodeURIComponent(g.id)}&unlocked=${gates}`), [g.id, gates]);
+  const find = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); const t = (new FormData(e.currentTarget).get('q') as string).trim(); if (t) openChromosome(t, { genome: g.id }); };
   return <>
     <h1>Chromosomes <small className="muted">— {g.name}</small></h1>
     <p className="lead">{g.name}’s genome, laid out as its chromosomes. Choose one to zoom in: to an arm, a band, a gene, and all the way down to the DNA letters, with {g.name}’s own variants marked.</p>
@@ -31,10 +34,10 @@ function Karyotype({ g }) {
   </>;
 }
 
-function Marked({ g, cs, info }) {
-  const tip = m => `${MODULE[m.module][0]} · ${m.label}${m.detail ? ` — ${m.detail}` : ''}`, at = m => `${m.chrom}:${m.start}-${m.end}`;
-  const pinned = info.items.filter(m => m.pin && m.module !== 'roh'), runs = info.items.filter(m => m.module === 'roh');
-  const used = [...new Set(info.items.filter(m => m.pin).map(m => m.module))], sex = g.sex?.call, by = {};
+function Marked({ g, cs, info }: { g: Genome; cs: Record<string, Json>; info: Json }) {
+  const tip = (m: Json) => `${MODULE[m.module][0]} · ${m.label}${m.detail ? ` — ${m.detail}` : ''}`, at = (m: Json) => `${m.chrom}:${m.start}-${m.end}`;
+  const pinned: Json[] = info.items.filter((m: Json) => m.pin && m.module !== 'roh'), runs: Json[] = info.items.filter((m: Json) => m.module === 'roh');
+  const used = [...new Set<string>(info.items.filter((m: Json) => m.pin).map((m: Json) => m.module))], sex = g.sex?.call, by: Record<string, Json[]> = {};
   for (const m of pinned) (by[m.chrom] ||= []).push(m);
   return <>
     <div className="card" style={{ marginTop: 14 }}>
@@ -45,7 +48,7 @@ function Marked({ g, cs, info }) {
         {runs.length > 0 && <span><i className="cv-k-roh" />both copies identical (a run of homozygosity)</span>}</div>
       <p className="muted small" style={{ marginTop: 8 }}>{g.name} has 22 pairs of chromosomes, one of each pair inherited from each parent, plus {sex === 'male' ? 'one X and one Y'
         : sex === 'female' ? 'two X chromosomes (and no Y)' : 'the sex chromosomes'}, and the small mitochondrial DNA (MT), inherited from the mother. The stripes are staining bands, used as landmarks. Dots mark where {g.name}’s results sit.
-        {info.locked.length > 0 && ` Results from sections you have not unlocked (${info.locked.map(k => LOCKED[k]).join(', ')}) are not shown, whether or not there are any.`}</p></div>
+        {info.locked.length > 0 && ` Results from sections you have not unlocked (${info.locked.map((k: string) => LOCKED[k]).join(', ')}) are not shown, whether or not there are any.`}</p></div>
     <h2>Where {g.name}’s results sit</h2>
     {pinned.length ? <div className="card cv-where-list">{Object.entries(by).map(([c, ms]) => <div className="cv-wl" key={c}>
       <a className="cv-wl-c" href={`#/chromosomes/${c}?genome=${encodeURIComponent(g.id)}`}>{c === 'MT' ? 'MT' : `Chr ${c}`}</a>

@@ -52,10 +52,10 @@ mendel/
   stats.py       Ask AI's exploratory mode: exact and large-sample tests and their charts, standard library only
   server.py      ThreadingHTTPServer on 127.0.0.1, JSON API, static files, uploads
   api.py         feature routes (imports modules lazily)
-web/             the UI: React in src/ (App.jsx: shell and routes; pages/; access.jsx: opt-ins; ai.jsx: Ask AI's
-                 conversations; figures.jsx; chromosomes.jsx, viewer.jsx, viewer-detail.jsx: the chromosome view;
-                 places.js: the genes and variants an answer names; md.js; store.js: the state outside React), built by
-                 Vite into dist/ (committed, so running Mendel needs no Node.js; served by server.py)
+web/             the UI: React and TypeScript in src/ (App.tsx: shell and routes; pages/; access.tsx: opt-ins; ai.tsx:
+                 Ask AI's conversations; figures.tsx; chromosomes.tsx, viewer.tsx, viewer-detail.tsx: the chromosome
+                 view; places.ts: the genes and variants an answer names; md.ts; store.ts: the state outside React),
+                 built by Vite into dist/ (committed, so running Mendel needs no Node.js; served by server.py)
 data/            personal: genomes/<id>/{meta.json,input.vcf.gz,variants.vcf.gz,sv.vcf.gz,cnv.vcf.gz,results/*.json},
                  settings.json (the app's settings, core.settings(); Ask AI's keys stay in ai/settings.json)
 resources/       downloaded: ref/GRCh38.fa.gz, ensembl/*.gff3.gz, clinvar/, kb.sqlite, tools/
@@ -168,12 +168,12 @@ each question.
 
 ## Chromosome view
 
-`chromosomes.py` serves one person's genome as chromosomes; nothing is saved. In the UI, `chromosomes.jsx` holds the
+`chromosomes.py` serves one person's genome as chromosomes; nothing is saved. In the UI, `chromosomes.tsx` holds the
 shared parts (the bands, the drawing of a chromosome and of the karyogram, and `Chip`, the button that names a place),
-`viewer.jsx` the viewer and `viewer-detail.jsx` what it says in words and the DNA letters. A viewer's state (the stretch
+`viewer.tsx` the viewer and `viewer-detail.tsx` what it says in words and the DNA letters. A viewer's state (the stretch
 in view, what is loaded and selected) lives in a controller outside React, as the store does: a drag changes it many
 times a second, and only the tracks follow every frame. It is drawn in three places: the Chromosomes page
-(`pages/chromosomes.jsx`: `#/chromosomes`, and `#/region`, which it replaced), a quick look that opens over any page
+(`pages/chromosomes.tsx`: `#/chromosomes`, and `#/region`, which it replaced), a quick look that opens over any page
 (`QuickLook`, a modal `<dialog>`: any element with `data-cv="<target>"` opens it, and `Chip` makes one), and the map
 under an Ask AI answer (`AnswerMap`).
 
@@ -230,7 +230,7 @@ calls in paralogous sequence or indels in repeats, and the study (author, year, 
 Consent is enforced server-side on every tool result: the client sends, per person, `ai` plus the sections the viewer
 unlocked (`health`, `apoe`, `prs`, `roh`) and the shared `family`/`couple` decisions. The UI keeps these in the browser
 (`consent:<id>:<section>`, `consent:all:family|couple`, `consent:<father>+<mother>:<section>` for a couple, Ask AI's
-`consent:<id>:ai:<provider>`); the top bar's Access menu (`web/src/access.jsx`) lists and changes all of them.
+`consent:<id>:ai:<provider>`); the top bar's Access menu (`web/src/access.tsx`) lists and changes all of them.
 Every agreement, Ask AI's included, is asked in that menu (`askUnlock`), never with `window.confirm()`, which embedded
 browsers dismiss unseen. Sections pass an allowlist (`KEEP`:
 no export-only tables, no relatives' ids; parental origin needs `family`). `redact()` drops items flagged `sensitive`
@@ -263,7 +263,7 @@ re-checks these rules against the genomes on the machine.
 lists where the genes and variants of a tool result sit (`ai.loci`: sites with their rsID or position and protein change,
 gene symbols placed with the knowledge base), taken from the result the model itself received, so nothing a locked
 section holds; the page links the answer's first mention of each to the chromosome view and maps them under the answer
-(`linkAnswer` in `web/src/places.js`, `AnswerMap`), and asks `/chromosomes/locate` about italic gene symbols and rsIDs the answer adds. `unverified` lists the answer's
+(`linkAnswer` in `web/src/places.ts`, `AnswerMap`), and asks `/chromosomes/locate` about italic gene symbols and rsIDs the answer adds. `unverified` lists the answer's
 links that no tool result, search or page read returned while answering (compared by PMID, PMCID, DOI or URL), so the
 page can flag a source the model may have recalled rather than retrieved. The stream starts with a `job` event (the question's id) and carries a `ping`
 after `HEARTBEAT` seconds of silence (long thinking, slow look-ups and retries), since browsers and networks drop a quiet
@@ -287,7 +287,7 @@ Hardy-Weinberg expectation from the study's allele frequencies, weighted and cou
 of numbers from the look-ups, checked by `stats.ai_figure`). A tool result's `_figures` go to the page as numbered
 `figure` events (`{n, figure: {kind: bar|xy|strip|forest, title, caption, series: [{name, style, points: [{x, y, lo, hi,
 label, hl, obs}]}], refs, by: mendel|ai}}`) and only their numbers to the model, which places one with a `{{figure N}}`
-line (`Figure` in `web/src/figures.jsx`). The `Toolbox` runs only the tools the question offers (`job.tools`), so planner and
+line (`Figure` in `web/src/figures.tsx`). The `Toolbox` runs only the tools the question offers (`job.tools`), so planner and
 exploratory tools stay with their modes; the planner answers in the evidence mode.
 
 Planner mode (`planner: true`, from the couple planner's floating panel) needs the couple consent and exactly the two

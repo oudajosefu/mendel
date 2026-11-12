@@ -1,25 +1,28 @@
-// What the chromosome viewer (viewer.jsx) says in words about the stretch on screen: the card that explains what was
+// What the chromosome viewer (viewer.tsx) says in words about the stretch on screen: the card that explains what was
 // clicked, the caption and key for the current depth, the agreement that unlocks a hidden section, the variants as a
 // table with the limits and sources, and the DNA letters with the person's own letters under the reference. Simple
 // words by default; the Advanced view adds coordinates, both strands and call details.
 import { Fragment, memo } from 'react';
-import { DETAIL, KNOWN, MODULE, clamp, letters, n0, sizeOf } from './chromosomes.jsx';
-import { S, nameOf, store } from './store.js';
-import { AskLink, Confidence, Ext, GATES, Join, VariantTable } from './ui.jsx';
-import { clip } from './util.js';
+import type { CSSProperties, KeyboardEvent, MouseEvent, ReactNode } from 'react';
+import { DETAIL, KNOWN, MODULE, clamp, letters, n0, sizeOf } from './chromosomes.tsx';
+import { S, nameOf, store } from './store.ts';
+import type { Json } from './store.ts';
+import { AskLink, Confidence, Ext, GATES, Join, VariantTable } from './ui.tsx';
+import { clip } from './util.ts';
+import type { Sel, View } from './viewer.tsx';
 
 export const SIZES = [60, 120, 300, 600, 1200, 3000, 6000];  // the DNA letters shown at once
-export const IMPACT = { lof: ['var(--bad)', 'likely stops the protein from being made properly'], protein: ['var(--c2)', 'changes the protein'],
+export const IMPACT: Record<string, [colour: string, words: string]> = { lof: ['var(--bad)', 'likely stops the protein from being made properly'], protein: ['var(--c2)', 'changes the protein'],
   silent: ['var(--c5)', 'in the coding part, protein unchanged'], other: ['var(--faint)', 'outside the coding parts'] };
-const AA = { A: ['Ala', 'alanine'], R: ['Arg', 'arginine'], N: ['Asn', 'asparagine'], D: ['Asp', 'aspartate'], C: ['Cys', 'cysteine'],
+const AA: Record<string, [short: string, name: string]> = { A: ['Ala', 'alanine'], R: ['Arg', 'arginine'], N: ['Asn', 'asparagine'], D: ['Asp', 'aspartate'], C: ['Cys', 'cysteine'],
   Q: ['Gln', 'glutamine'], E: ['Glu', 'glutamate'], G: ['Gly', 'glycine'], H: ['His', 'histidine'], I: ['Ile', 'isoleucine'],
   L: ['Leu', 'leucine'], K: ['Lys', 'lysine'], M: ['Met', 'methionine'], F: ['Phe', 'phenylalanine'], P: ['Pro', 'proline'],
   S: ['Ser', 'serine'], T: ['Thr', 'threonine'], W: ['Trp', 'tryptophan'], Y: ['Tyr', 'tyrosine'], V: ['Val', 'valine'],
   '*': ['Stop', 'a stop signal'], X: ['?', 'unknown'] };
 const AA3 = Object.fromEntries(Object.values(AA).concat([['Ter', 'a stop signal']]));
-export const COMP = { A: 'T', C: 'G', G: 'C', T: 'A', N: 'N' };
+export const COMP: Record<string, string> = { A: 'T', C: 'G', G: 'C', T: 'A', N: 'N' };
 // what a change does, in plain words (the first that matches the consequence bcftools csq gives)
-const EFFECT = [
+const EFFECT: [RegExp, string][] = [
   [/stop_gained/, 'It puts a stop signal part-way through the gene, so the protein would be cut short.'],
   [/frameshift/, 'It shifts how the rest of the gene is read (a frameshift), which usually changes the protein from here on.'],
   [/splice_(donor|acceptor)/, 'It sits at a splice site, where the pieces of the gene are joined, and may change how they are joined.'],
@@ -52,46 +55,46 @@ const WORDS = [['Chromosome', 'one very long DNA molecule, wound up with protein
 // ------------------------------------------------------------------ naming what is on screen
 
 // what each copy of the chromosome on screen is called: by the parent it came from where that is known
-export function copyNames(v) {
-  const n = v.info?.copies ? v.info.copies[v.chrom] : 2, p = v.info?.parents, male = S.genomes.find(g => g.id === v.gid)?.sex?.call === 'male';
+export function copyNames(v: View): string[] {
+  const n = v.info?.copies ? v.info.copies[v.chrom!] : 2, p = v.info?.parents, male = S.genomes.find(g => g.id === v.gid)?.sex?.call === 'male';
   if (v.chrom === 'MT') return ['from the mother'];
   if (n === 1) return [v.chrom === 'Y' ? 'from the father' : male ? 'from the mother' : 'the one copy'];
   if (n === 0) return ['reference'];
   return p ? [`from ${nameOf(p.father)}`, `from ${nameOf(p.mother)}`].map(x => clip(x, 16)) : ['copy 1', 'copy 2'];
 }
-export const keyOf = s => s.kind === 'gene' ? `g${s.obj.symbol}` : s.kind === 'variant' ? `v${s.obj.pos}${s.obj.ref}${s.obj.alt}` : s.kind === 'mark' ? `m${s.obj.module}${s.obj.label}${s.obj.start}`
+export const keyOf = (s: Sel): string => s.kind === 'gene' ? `g${s.obj.symbol}` : s.kind === 'variant' ? `v${s.obj.pos}${s.obj.ref}${s.obj.alt}` : s.kind === 'mark' ? `m${s.obj.module}${s.obj.label}${s.obj.start}`
   : s.kind === 'known' ? `c${s.obj.vid}` : s.kind === 'gwas' ? `w${s.obj.pos}${s.obj.trait}` : s.kind === 'pos' ? `p${s.obj.pos}` : s.kind === 'sv' ? `s${s.obj.start}${s.obj.type}` : `h${s.obj.label}`;
-const zyg = (x, names) => x.zygosity === 'hom' ? 'on both copies' : x.zygosity === 'hemi' ? 'on the single copy' : x.copy != null ? `on the copy ${names[x.copy]}` : 'on one of the two copies';
-const plural = (n, one, many) => n === 1 ? one : many;
-const change = x => x.kind === 'snv' ? `${x.ref} → ${x.alt}` : x.kind === 'del' ? `${x.ref.length - 1} ${plural(x.ref.length - 1, 'letter', 'letters')} missing`
+const zyg = (x: Json, names: string[]) => x.zygosity === 'hom' ? 'on both copies' : x.zygosity === 'hemi' ? 'on the single copy' : x.copy != null ? `on the copy ${names[x.copy]}` : 'on one of the two copies';
+const plural = (n: number, one: string, many: string) => n === 1 ? one : many;
+const change = (x: Json) => x.kind === 'snv' ? `${x.ref} → ${x.alt}` : x.kind === 'del' ? `${x.ref.length - 1} ${plural(x.ref.length - 1, 'letter', 'letters')} missing`
   : x.kind === 'ins' ? `${x.alt.length - 1} ${plural(x.alt.length - 1, 'letter', 'letters')} added` : `${clip(x.ref, 8)} → ${clip(x.alt, 8)}`;
-export const variantTip = (x, names) => `${x.gene ? x.gene + ' ' : ''}${x.hgvs_p || ''} ${change(x)} ${zyg(x, names)}${x.clinvar ? ` · ClinVar: ${x.clinvar.sig}` : ''}${x.rsid ? ` · ${x.rsid}` : ''}`.replace(/\s+/g, ' ').trim();
-const stateAt = (reads, p) => (reads || []).find(([a, b]) => a <= p && b >= p)?.[2] ?? null;
+export const variantTip = (x: Json, names: string[]): string => `${x.gene ? x.gene + ' ' : ''}${x.hgvs_p || ''} ${change(x)} ${zyg(x, names)}${x.clinvar ? ` · ClinVar: ${x.clinvar.sig}` : ''}${x.rsid ? ` · ${x.rsid}` : ''}`.replace(/\s+/g, ' ').trim();
+const stateAt = (reads: [number, number, string, number | null][] | null | undefined, p: number) => (reads || []).find(([a, b]) => a <= p && b >= p)?.[2] ?? null;
 // the opt-ins that hide something in the stretch on screen (the window that was fetched is wider): a gene linked to
 // hereditary cancer or neurodegeneration within reach of it, or the APOE locus
-export const lockedNow = v => { const d = v.data; return !d || !d.shown ? [] : d.locked.filter(k => k === 'health' ? d.genes.some(g => g.sensitive && g.start - 2000 <= v.end && g.end + 2000 >= v.start) : v.chrom === '19' && v.start < 45e6 && v.end > 44.8e6); };
-const Base = ({ ch }) => <b className={`cv-b cv-n${ch}`}>{ch}</b>;
-const Mono = ({ children }) => <span className="mono">{children}</span>;
+export const lockedNow = (v: View): string[] => { const d = v.data; return !d || !d.shown ? [] : d.locked.filter((k: string) => k === 'health' ? d.genes.some((g: Json) => g.sensitive && g.start - 2000 <= v.end && g.end + 2000 >= v.start) : v.chrom === '19' && v.start < 45e6 && v.end > 44.8e6); };
+const Base = ({ ch }: { ch: string }) => <b className={`cv-b cv-n${ch}`}>{ch}</b>;
+const Mono = ({ children }: { children?: ReactNode }) => <span className="mono">{children}</span>;
 
 // ------------------------------------------------------------------ the card that explains what was clicked
 
-export function Detail({ v }) {
-  const d = v.data, s = v.sel, simple = !S.advanced, who = nameOf(v.gid), names = copyNames(v);
-  const look = (p, label = 'Show the DNA letters here') => <button type="button" className="btn ghost small" onClick={() => v.openLetters(p, null, true)}>{label}</button>;
-  const fit = (a, b, label) => <button type="button" className="btn ghost small" onClick={() => v.glide(Math.max(1, a), Math.min(v.len, b))}>{label}</button>;
-  const ask = (q, label) => <AskLink who={v.gid} q={q} label={label} />;
-  const mineHere = (a, b) => (v.marks || []).filter(m => m.chrom === v.chrom && m.start <= b && m.end >= a);
-  const related = ms => ms.length > 0 && <div className="cv-rel"><b>In {who}'s results</b><ul>{ms.slice(0, 8).map((m, i) => <li key={i}><span className="cv-dot" style={{ background: MODULE[m.module][1] }} />
+export function Detail({ v }: { v: View }) {
+  const d = v.data!, s = v.sel, simple = !S.advanced, who = nameOf(v.gid), names = copyNames(v);
+  const look = (p: number, label = 'Show the DNA letters here') => <button type="button" className="btn ghost small" onClick={() => v.openLetters(p, null, true)}>{label}</button>;
+  const fit = (a: number, b: number, label: string) => <button type="button" className="btn ghost small" onClick={() => v.glide(Math.max(1, a), Math.min(v.len, b))}>{label}</button>;
+  const ask = (q: string, label: string) => <AskLink who={v.gid} q={q} label={label} />;
+  const mineHere = (a: number, b: number) => (v.marks || []).filter(m => m.chrom === v.chrom && m.start <= b && m.end >= a);
+  const related = (ms: Json[]) => ms.length > 0 && <div className="cv-rel"><b>In {who}'s results</b><ul>{ms.slice(0, 8).map((m, i) => <li key={i}><span className="cv-dot" style={{ background: MODULE[m.module][1] }} />
     <a href={`#/p/${v.gid}/${MODULE[m.module][2]}`}>{MODULE[m.module][0]}</a>: {m.label}{m.detail && <span className="muted"> — {m.detail}</span>}</li>)}</ul></div>;
-  const stars = n => '★'.repeat(n || 0);
+  const stars = (n?: number | null) => '★'.repeat(n || 0);
   let h;
   if (!s) {
-    const at = p => v.cs.bands.find(x => x[0] <= p && x[1] >= p)?.[2], b1 = at(Math.round(v.start)), b2 = at(Math.round(v.end));
+    const at = (p: number) => v.cs!.bands.find((x: [number, number, string, string]) => x[0] <= p && x[1] >= p)?.[2], b1 = at(Math.round(v.start)), b2 = at(Math.round(v.end));
     h = <><h3>{v.chrom === 'MT' ? 'Mitochondrial DNA' : `Chromosome ${v.chrom}`}{b1 && v.span() < v.len && <> <small className="muted">{b1}{b2 !== b1 ? `–${b2}` : ''}</small></>}</h3>
       <p>{summaryNow(v)}</p><div className="row cv-actions">{look(Math.round((v.start + v.end) / 2), 'Show the DNA letters at the centre')}</div>
       <p className="muted small">Click a gene, a variant or a marker to read about it.</p></>;
   } else if (s.kind === 'variant') {
-    const x = s.obj, cl = x.clinvar, eff = EFFECT.find(([rx]) => rx.test(x.consequence || 'intergenic'))[1], gw = d.known ? d.known.gwas.filter(k => k.pos >= x.pos && k.pos <= x.end) : [];
+    const x = s.obj, cl = x.clinvar, eff = EFFECT.find(([rx]) => rx.test(x.consequence || 'intergenic'))![1], gw: Json[] = d.known ? d.known.gwas.filter((k: Json) => k.pos >= x.pos && k.pos <= x.end) : [];
     const m = (x.hgvs_p || '').match(/^p\.([A-Z][a-z]{2})(\d+)([A-Z][a-z]{2})$/), nd = x.ref.length - 1, ni = x.alt.length - 1;
     const what = x.kind === 'snv' ? <>the reference has <Base ch={x.ref} /> and {who} has <Base ch={x.alt} /></>
       : x.kind === 'del' ? <>{nd} {plural(nd, 'letter', 'letters')} of the reference (<Mono>{clip(x.ref.slice(1), 24)}</Mono>) {plural(nd, 'is', 'are')} missing</>
@@ -115,14 +118,14 @@ export function Detail({ v }) {
       <div className="row cv-actions">{look(x.pos)}{x.gene && <a className="btn ghost small" href={`#/gene/${encodeURIComponent(x.gene)}?genome=${encodeURIComponent(v.gid)}`}>Open the {x.gene} page</a>}
         {ask(`What is known about the variant ${x.rsid || `${x.chrom}:${x.pos} ${x.ref}>${x.alt}`}${x.gene ? ` in ${x.gene}` : ''}${x.hgvs_p ? ` (${x.hgvs_p})` : ''}, and what does it mean that ${who} carries it ${zyg(x, ['copy 1', 'copy 2'])}?`, 'Ask AI about this variant')}</div></>;
   } else if (s.kind === 'gene') {
-    const g = s.obj, info = v.geneInfo?.sym === g.symbol ? v.geneInfo.r : null, locked = g.sensitive && d.locked.includes('health'), size = g.end - g.start + 1;
-    const conds = info ? (info.conditions || []).filter(c => c.rank <= 3).slice(0, 6) : [], mine = d.shown ? d.items.filter(x => x.gene === g.symbol) : null;
+    const g = s.obj, info = v.geneInfo?.sym === g.symbol ? v.geneInfo?.r : null, locked = g.sensitive && d.locked.includes('health'), size = g.end - g.start + 1;
+    const conds: Json[] = info ? (info.conditions || []).filter((c: Json) => c.rank <= 3).slice(0, 6) : [], mine: Json[] | null = d.shown ? d.items.filter((x: Json) => x.gene === g.symbol) : null;
     const sum = info?.gene.summary ? clip(info.gene.summary.split('\n')[0], simple ? 330 : 700) : '', biotype = g.biotype.replace(/_/g, ' '), pad = Math.round(size / 12) + 200;
     h = <><h3><i>{g.symbol}</i> <small className="muted">{g.name || ''}</small></h3>
       <p>{simple ? `A gene is a stretch of DNA that holds the instructions for one of the body's working parts, usually a protein. This one is ${n0(size)} letters long and is read ${g.strand === '-' ? 'from right to left' : 'from left to right'}${
         g.cds ? `; only its thick blocks (${g.cds.length} coding pieces, called exons) are turned into protein` : g.biotype !== 'protein_coding' ? `; it does not code for a protein (${biotype})` : ''}.`
         : <><Mono>{v.chrom}:{n0(g.start)}–{n0(g.end)}</Mono> · {sizeOf(size)} · {g.strand === '-' ? 'reverse' : 'forward'} strand · {biotype}{g.transcript && ` · ${g.transcript} (${g.exons ? `${g.exons.length} exons` : 'exons at higher zoom'})`}</>}</p>
-      {sum && <p>{sum}{info.gene.summary_source && <span className="muted small"> ({info.gene.summary_source})</span>}</p>}
+      {sum && <p>{sum}{info?.gene.summary_source && <span className="muted small"> ({info.gene.summary_source})</span>}</p>}
       {conds.length > 0 && <p><b>Linked conditions</b>: <Join items={conds.map(c => <a href={`#/condition/${encodeURIComponent(c.id)}?genome=${encodeURIComponent(v.gid)}`}>{c.name}</a>)} /></p>}
       {locked ? <p className="callout warn small">{who}'s variants in {g.symbol} stay hidden until health findings are unlocked (below).</p>
         : mine && <p>{mine.length ? <>{who} has <b>{mine.length}</b> {plural(mine.length, 'variant', 'variants')} {d.shown === 'notable' ? 'that change the protein or are classified in ClinVar' : 'in the part of it in view'}
@@ -169,27 +172,27 @@ export function Detail({ v }) {
 }
 
 // the server's sentence is for the window it sent; this one is for what is on screen
-function summaryNow(v) {
-  const d = v.data, a = Math.round(v.start), b = Math.round(v.end), genes = d.genes.filter(g => g.start <= b && g.end >= a && g.biotype === 'protein_coding'), who = nameOf(v.gid);
+function summaryNow(v: View): string {
+  const d = v.data!, a = Math.round(v.start), b = Math.round(v.end), genes: Json[] = d.genes.filter((g: Json) => g.start <= b && g.end >= a && g.biotype === 'protein_coding'), who = nameOf(v.gid);
   const s = `${n0(b - a + 1)} letters of ${v.chrom === 'MT' ? 'the mitochondrial DNA' : `chromosome ${v.chrom}`} are in view, with ${genes.length
     ? `${genes.length} protein-coding ${plural(genes.length, 'gene', 'genes')}${genes.length <= 5 ? ` (${genes.map(g => g.symbol).join(', ')})` : ''}` : 'no protein-coding gene'}.`;
   if (d.copies.n === 0) return `${s} ${who} has no Y chromosome.`;
   if (d.shown !== 'all') return s;
-  const it = d.items.filter(x => x.pos <= b && x.end >= a);
+  const it: Json[] = d.items.filter((x: Json) => x.pos <= b && x.end >= a);
   return `${s} ${who} differs from the reference at ${it.length} ${plural(it.length, 'place', 'places')} here${lockedNow(v).length ? ' (not counting what is locked)' : ''}${
     it.length ? `; ${it.filter(x => x.impact === 'lof' || x.impact === 'protein').length} of them change a protein` : ''}.`;
 }
 
 // one DNA letter: where it is in a gene, the codon it belongs to, and what this person has there
-function Position({ v, p }) {
+function Position({ v, p }: { v: View; p: number }) {
   const L = v.lets?.region && v.lets.region.start <= p && v.lets.region.end >= p ? v.lets : null, simple = !S.advanced, who = nameOf(v.gid);
   if (!L) return <><h3>Position {v.chrom}:{n0(p)}</h3><p className="muted">Loading the letters…</p></>;
-  const ref = L.sequence[p - L.region.start], st = stateAt(L.reads, p), inside = g => g.start <= p && g.end >= p, has = xs => (xs || []).some(([a, b]) => a <= p && b >= p);
-  const g = L.genes.find(x => inside(x) && x.biotype === 'protein_coding') || L.genes.find(inside), sym = g && <i>{g.symbol}</i>;
+  const ref = L.sequence[p - L.region.start], st = stateAt(L.reads, p), inside = (g: Json) => g.start <= p && g.end >= p, has = (xs: [number, number][] | null | undefined) => (xs || []).some(([a, b]) => a <= p && b >= p);
+  const g = L.genes.find((x: Json) => inside(x) && x.biotype === 'protein_coding') || L.genes.find(inside), sym = g && <i>{g.symbol}</i>;
   let cod = null;
   for (const c of L.codons || []) for (const it of c.items) if (it[2].includes(p)) cod = it;
-  const here = L.items.filter(x => x.pos <= p && x.end >= p), gw = L.known ? L.known.gwas.filter(k => k.pos === p) : [], cl = L.known ? L.known.clinvar.filter(k => k.pos === p) : [], n = L.copies.n;
-  const pick = (kind, obj) => e => { e.preventDefault(); v.select({ kind, obj }, true); };
+  const here: Json[] = L.items.filter((x: Json) => x.pos <= p && x.end >= p), gw: Json[] = L.known ? L.known.gwas.filter((k: Json) => k.pos === p) : [], cl: Json[] = L.known ? L.known.clinvar.filter((k: Json) => k.pos === p) : [], n = L.copies.n;
+  const pick = (kind: Sel['kind'], obj: Json) => (e: MouseEvent) => { e.preventDefault(); v.select({ kind, obj }, true); };
   return <><h3>Position <Mono>{v.chrom}:{n0(p)}</Mono></h3>
     <p>The reference letter here is <Base ch={ref} />, {!g ? 'between genes' : has(g.cds) ? <>in a coding part (exon) of {sym}</> : has(g.exons) ? <>in a part of {sym} that is copied but not turned into protein</>
       : <>in an intron of {sym}, a stretch that is cut out before the protein is made</>}.
@@ -206,14 +209,14 @@ function Position({ v, p }) {
 // ------------------------------------------------------------------ what is on the screen, in words
 
 // a caption for the current depth, how many copies there are, and the key to the marks
-export function Help({ v }) {
-  const sp = v.span(), d = v.data, simple = !S.advanced, n = d ? d.copies.n : 2, p = v.info?.parents, who = nameOf(v.gid), bands = v.cs.bands;
+export function Help({ v }: { v: View }) {
+  const sp = v.span(), d = v.data, simple = !S.advanced, n = d ? d.copies.n : 2, p = v.info?.parents, who = nameOf(v.gid), bands = v.cs!.bands;
   const cap = v.chrom === 'MT' ? 'Mitochondrial DNA is a small loop of 16,569 letters that sits outside the chromosomes, in the parts of the cell that turn food into energy. Every cell holds many copies of it, and it is inherited from the mother. A variant here can be in only some of those copies, which these files do not measure.'
     : sp > KNOWN ? `You are looking at ${sp >= v.len ? 'the whole of' : 'a large part of'} chromosome ${v.chrom}: one very long DNA molecule of ${letters(v.len)}, ${n === 0 ? `which ${who} does not have (only males do)` : 'found in nearly every cell of the body'}. The striped bar is its map. The stripes are landmarks that appear when chromosomes are stained, and they give every place an address such as ${bands.length ? v.chrom + bands[Math.min(3, bands.length - 1)][2] : ''}. The grey hills show how crowded with genes each part is.`
     : sp > DETAIL ? 'Each line is a gene: a stretch of DNA that holds the instructions for making something the body needs, most often a protein. The blocks on it are its exons, the pieces that are kept and used; the thin line between them (introns) is cut out. The arrow by its name shows the direction it is read. Genes are drawn to scale, which is why some look tiny.'
     : sp > 250 ? 'Now single differences show. Each mark in the variants track is a variant: a place where this genome differs from the reference genome, a standard example sequence that scientists compare everyone’s DNA against. The reference is not a “normal” or healthy genome, and a difference from it is not an error: everyone has 4 to 5 million of them, and most have no known effect.'
     : 'This close, each coloured block is one DNA letter (a base): A, C, G or T. In the coding parts of a gene, three letters in a row (a codon) stand for one building block of a protein.';
-  const key = (cls, bg, text) => <span key={text}><i className={cls || undefined} style={bg ? { background: bg } : undefined} />{text}</span>;
+  const key = (cls: string, bg: string, text: string) => <span key={text}><i className={cls || undefined} style={bg ? { background: bg } : undefined} />{text}</span>;
   return <details className="card cv-card" open={store.get('cv:help') !== 'closed'} onToggle={e => store.set('cv:help', e.currentTarget.open ? 'open' : 'closed')}><summary>What am I looking at?</summary>
     {simple ? <><p>{cap}</p>
       {v.chrom !== 'MT' && n === 2 && <p><b>Two copies.</b> {who} has two copies of chromosome {v.chrom}, one inherited from each parent. They are almost identical; the variants track has a lane for each. A mark across both lanes is on both
@@ -235,7 +238,7 @@ export function Help({ v }) {
 
 // What is hidden here, with the agreement that unlocks it. It is asked here and not in the top bar's Access menu, which
 // the quick look (a modal dialog) puts out of reach.
-export function GateNotice({ v }) {
+export function GateNotice({ v }: { v: View }) {
   const locked = lockedNow(v), who = nameOf(v.gid);
   if (v.gate && locked.includes(v.gate)) {
     const [title, text] = GATES[v.gate];
@@ -243,33 +246,36 @@ export function GateNotice({ v }) {
       <div className="row"><button type="button" className="btn" autoFocus onClick={() => v.grant(v.gate)}>I understand — show me</button>
         <button type="button" className="btn ghost" onClick={() => v.grant(null)}>Not now</button></div></div>;
   }
-  const text = { health: 'Variants in genes linked to hereditary cancer or neurological conditions are hidden in this stretch', apoe: 'Variants at the APOE locus are hidden in this stretch' };
+  const text: Record<string, string> = { health: 'Variants in genes linked to hereditary cancer or neurological conditions are hidden in this stretch', apoe: 'Variants at the APOE locus are hidden in this stretch' };
   return locked.map(k => <p key={k} className="callout warn small">🔒 {text[k]} (whether or not there are any).{' '}
     <button type="button" className="linkish" onClick={() => v.ask(k)}>Unlock {k === 'health' ? 'health findings' : 'APOE'} for {who}…</button></p>);
 }
 
 // the variants in view as a table (what the drawing shows, for a screen reader or a spreadsheet), the limits, the sources
-export function More({ v }) {
-  const d = v.data, a = Math.round(v.start), b = Math.round(v.end), it = d.shown ? d.items.filter(x => x.pos <= v.end && x.end >= v.start) : [], c = v.chrom === 'MT' ? 'M' : v.chrom;
+export function More({ v }: { v: View }) {
+  const d = v.data!, a = Math.round(v.start), b = Math.round(v.end), it = d.shown ? d.items.filter((x: Json) => x.pos <= v.end && x.end >= v.start) : [], c = v.chrom === 'MT' ? 'M' : v.chrom;
   return <>
     {d.shown && <details className="card cv-card"><summary>The variants in view, as a table ({it.length}{d.shown === 'notable' && ', protein-changing or ClinVar-classified only'})</summary>
       <VariantTable vs={it.slice(0, 400)} />{it.length > 400 && <p className="muted small">The first 400 are listed: zoom in to see the rest.</p>}</details>}
-    <details className="card cv-card"><summary>Limitations & sources</summary><ul>{(d.limitations || []).map((l, i) => <li key={i}>{l}</li>)}</ul>
-      <p className="muted">Sources: <Join items={(d.sources || []).map(s => s.url ? <><Ext href={s.url}>{s.name}</Ext>{s.version ? ` ${s.version}` : ''}</> : s.name)} /></p>
+    <details className="card cv-card"><summary>Limitations & sources</summary><ul>{(d.limitations || []).map((l: string, i: number) => <li key={i}>{l}</li>)}</ul>
+      <p className="muted">Sources: <Join items={(d.sources || []).map((s: Json) => s.url ? <><Ext href={s.url}>{s.name}</Ext>{s.version ? ` ${s.version}` : ''}</> : s.name)} /></p>
       <p className="muted small">Open this stretch elsewhere (this tells that site which region you looked at): <Ext href={`https://genome.ucsc.edu/cgi-bin/hgTracks?db=hg38&position=chr${c}%3A${a}-${b}`}>UCSC</Ext>
         {' · '}<Ext href={`https://www.ensembl.org/Homo_sapiens/Location/View?r=${v.chrom}%3A${a}-${b}`}>Ensembl</Ext>{' · '}<Ext href={`https://gnomad.broadinstitute.org/region/${c}-${a}-${b}?dataset=gnomad_r4`}>gnomAD</Ext></p></details></>;
 }
 
 // ------------------------------------------------------------------ the DNA letters
 
+// the arrow keys that walk along the letters (LettersPanel)
+const DIR: Record<string, number> = { ArrowRight: 1, ArrowLeft: -1 };
+
 // A window of DNA letters: the reference, the amino acids its codons stand for, and under it the person's own letters on
 // each copy, greyed where they match and coloured where they differ. A heterozygous variant whose copy is unknown is a
 // boxed pair of letters across both rows.
-export function LettersPanel({ v }) {
-  const { a, b } = v.seq, L = v.lets, simple = !S.advanced, names = copyNames(v), who = nameOf(v.gid), flip = v.flip && !simple;
+export function LettersPanel({ v }: { v: View }) {
+  const { a, b } = v.seq!, L = v.lets, simple = !S.advanced, names = copyNames(v), who = nameOf(v.gid), flip = v.flip && !simple;
   const copySeq = () => {
-    const s = flip ? [...L.sequence].reverse().map(c => COMP[c] || 'N').join('') : L.sequence;
-    navigator.clipboard?.writeText(`>${v.chrom}:${L.region.start}-${L.region.end}${flip ? ' (reverse strand)' : ''} GRCh38\n${s.replace(/(.{60})/g, '$1\n')}`).then(() => v.say('Sequence copied.'), () => v.say('The browser did not allow copying.'));
+    const s = flip ? [...L!.sequence].reverse().map(c => COMP[c] || 'N').join('') : L!.sequence;
+    navigator.clipboard?.writeText(`>${v.chrom}:${L!.region.start}-${L!.region.end}${flip ? ' (reverse strand)' : ''} GRCh38\n${s.replace(/(.{60})/g, '$1\n')}`).then(() => v.say('Sequence copied.'), () => v.say('The browser did not allow copying.'));
   };
   const head = <div className="cv-lhead"><h3>DNA letters <small className="muted mono">{v.chrom}:{n0(a)}–{n0(b)}</small></h3>
     <label className="small">Show <select aria-label="How many letters to show" value={v.size} onChange={e => v.resize(+e.target.value)}>{SIZES.map(s => <option key={s} value={s}>{n0(s)}</option>)}</select> letters</label>
@@ -282,17 +288,17 @@ export function LettersPanel({ v }) {
   if (L.error) return <div className="card cv-card">{head}<p className="callout bad">{L.error}</p></div>;
   const seq = L.sequence, s0 = L.region.start, N = seq.length, n = L.copies.n, two = n === 2;
   // per position: the part of a gene it is in, how it was read, and the codon it belongs to
-  const part = new Array(N).fill(''), read = new Array(N).fill(''), cod = new Array(N).fill(null), rep = new Array(N).fill(false);
-  const paint = (arr, x0, x1, val, only) => { for (let i = Math.max(0, x0 - s0); i <= Math.min(N - 1, x1 - s0); i++) if (!only || only(arr[i])) arr[i] = val; };
+  const part: string[] = new Array(N).fill(''), read: string[] = new Array(N).fill(''), cod: (Codon | null)[] = new Array(N).fill(null), rep: boolean[] = new Array(N).fill(false);
+  const paint = <T,>(arr: T[], x0: number, x1: number, val: T, only?: (x: T) => boolean) => { for (let i = Math.max(0, x0 - s0); i <= Math.min(N - 1, x1 - s0); i++) if (!only || only(arr[i])) arr[i] = val; };
   for (const g of L.genes) paint(part, g.start, g.end, 'intron', x => !x);
   for (const g of L.genes) for (const [x0, x1] of g.exons || []) paint(part, x0, x1, 'utr', x => x !== 'cds');
   for (const g of L.genes) for (const [x0, x1] of g.cds || []) paint(part, x0, x1, 'cds');
   for (const [x0, x1, st] of L.reads || []) paint(read, x0, x1, st);
   for (const [x0, x1] of L.difficult?.repeat || []) paint(rep, x0, x1, true);
-  for (const c of L.codons || []) for (const it of c.items) it[2].forEach((p, j) => { if (p >= s0 && p < s0 + N) cod[p - s0] = { n: it[0], aa: it[1], j, gene: c.gene, strand: c.strand }; });
+  for (const c of L.codons || []) for (const it of c.items) it[2].forEach((p: number, j: number) => { if (p >= s0 && p < s0 + N) cod[p - s0] = { n: it[0], aa: it[1], j, gene: c.gene, strand: c.strand }; });
   // the person's letters: for each copy, what replaces the reference at each position
-  const alle = [new Map(), new Map()], unk = new Map(), ins = new Map();
-  const put = (x, i, val) => {
+  const alle = [new Map<number, Allele>(), new Map<number, Allele>()], unk = new Map<number, Allele>(), ins = new Map<number, Json>();
+  const put = (x: Json, i: number, val: Allele) => {
     if (x.zygosity !== 'het' || !two) { alle[0].set(i, val); alle[1].set(i, val); } else if (x.copy != null) alle[x.copy].set(i, val); else unk.set(i, val);
   };
   for (const x of L.items) {
@@ -301,18 +307,18 @@ export function LettersPanel({ v }) {
     else if (x.kind === 'ins') ins.set(x.pos - s0, x);
     else for (let p = x.pos; p <= x.end; p++) put(x, p - s0, { x, ch: x.ref.length === x.alt.length ? x.alt[p - x.pos] : '*' });
   }
-  const gw = new Map((L.known?.gwas || []).map(k => [k.pos - s0, k])), cl = new Map((L.known?.clinvar || []).filter(k => !simple || k.carried).map(k => [k.pos - s0, k]));
+  const gw = new Map<number, Json>((L.known?.gwas || []).map((k: Json) => [k.pos - s0, k])), cl = new Map<number, Json>((L.known?.clinvar || []).filter((k: Json) => !simple || k.carried).map((k: Json) => [k.pos - s0, k]));
   const cell = simple ? 17 : 13, gut = 92, per = clamp(Math.floor(Math.max(200, v.W - gut - 44) / cell / 10) * 10, 20, 120);
-  const sel = v.sel && ['pos', 'variant', 'gwas', 'known'].includes(v.sel.kind) ? v.sel.obj : null, lines = [];
+  const sel = v.sel && ['pos', 'variant', 'gwas', 'known'].includes(v.sel.kind) ? v.sel.obj : null, lines: ReactNode[] = [];
   for (let o = 0; o < N; o += per) {
     const m = Math.min(per, N - o), p0 = s0 + (flip ? N - o - m : o), p1 = p0 + m - 1;  // the positions on this line
-    lines.push(<Line key={o} L={L} o={o} m={m} v={v} flip={flip} simple={simple} names={names} who={who} cell={cell} gut={gut} per={per} rev={L} tgt={v.seq.target}
+    lines.push(<Line key={o} L={L} o={o} m={m} v={v} flip={flip} simple={simple} names={names} who={who} cell={cell} gut={gut} per={per} rev={L} tgt={v.seq!.target}
       maps={{ part, read, cod, rep, alle, unk, ins, gw, cl }} sel={sel && sel.pos <= p1 && (sel.end || sel.pos) >= p0 ? sel : null} copy={v.copy} />);
   }
   const partsHere = new Set(part), hasUnk = unk.size > 0 || [...ins.values()].some(x => x.zygosity === 'het' && two && x.copy == null);
-  const key = (cls, text) => <span key={cls}><i className={`cv-key ${cls}`} />{text}</span>;
-  const onKey = e => {  // the arrow keys walk along the letters
-    const dir = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+  const key = (cls: string, text: string) => <span key={cls}><i className={`cv-key ${cls}`} />{text}</span>;
+  const onKey = (e: KeyboardEvent<HTMLDivElement>) => {  // the arrow keys walk along the letters
+    const dir = DIR[e.key];
     if (!dir) return;
     e.preventDefault();
     const cur = v.sel?.obj?.pos || Math.round((a + b) / 2);
@@ -330,21 +336,36 @@ export function LettersPanel({ v }) {
       {n > 0 && <>{key('k-same', simple ? 'same as the reference' : '· identical to reference')}{key('k-diff', 'differs')}{hasUnk && key('k-unk', simple ? 'on one copy, which one unknown' : 'het, unphased')}{key('k-low', 'not read confidently')}</>}</div></div>;
 }
 
+// what LettersPanel works out for each position of its window, by its index there: the part of a gene it is in, how it
+// was read, its codon, whether it is in a repeat, the person's letter on each copy (alle) or on a copy not known (unk),
+// an insertion after it, and the GWAS and ClinVar records there
+interface Codon { n: number; aa: string; j: number; gene: string; strand: string }
+interface Allele { x: Json; ch: string }
+interface Maps {
+  part: string[]; read: string[]; cod: (Codon | null)[]; rep: boolean[]; alle: Map<number, Allele>[]; unk: Map<number, Allele>; ins: Map<number, Json>;
+  gw: Map<number, Json>; cl: Map<number, Json>;
+}
+// a line: o, m: where it starts in the window and how many letters it has; rev: the letters it is drawn from
+interface LineProps {
+  L: Json; o: number; m: number; v: View; flip: boolean; simple: boolean; names: string[]; who: string; cell: number; gut: number; per: number;
+  maps: Maps; sel: Json | null; copy: number | null; tgt?: Json | null; rev: Json;
+}
+
 // one line of letters; drawn again only when what it shows changes (a window can hold 6,000 of them)
-const Line = memo(function Line({ L, o, m, v, flip, simple, names, who, cell, gut, per, maps, sel, copy, tgt }) {
+const Line = memo(function Line({ L, o, m, v, flip, simple, names, who, cell, gut, per, maps, sel, copy, tgt }: LineProps) {
   const { part, read, cod, rep, alle, unk, ins, gw, cl } = maps, seq = L.sequence, s0 = L.region.start, N = seq.length, n = L.copies.n, two = n === 2;
-  const idx = Array.from({ length: m }, (_, k) => flip ? N - 1 - (o + k) : o + k), col = k => ({ gridColumn: k + 2 });
-  const show = ch => flip && COMP[ch] ? COMP[ch] : ch, base = i => flip ? COMP[seq[i]] || 'N' : seq[i];
-  const pickV = x => () => v.select({ kind: 'variant', obj: x }, true);
-  const row = (label, cells, cls) => <div className={`cv-row ${cls}`}><span className="cv-rlab">{label}</span>{cells}</div>;
+  const idx = Array.from({ length: m }, (_, k) => flip ? N - 1 - (o + k) : o + k), col = (k: number) => ({ gridColumn: k + 2 });
+  const show = (ch: string) => flip && COMP[ch] ? COMP[ch] : ch, base = (i: number) => flip ? COMP[seq[i]] || 'N' : seq[i];
+  const pickV = (x: Json) => () => v.select({ kind: 'variant', obj: x }, true);
+  const row = (label: string, cells: ReactNode, cls: string) => <div className={`cv-row ${cls}`}><span className="cv-rlab">{label}</span>{cells}</div>;
   // the way a line's protein is read: a gene on the reverse strand reads right to left (left to right once flipped)
   const first = idx.map(i => cod[i]).find(Boolean), arrow = !first ? '' : (first.strand === '-') !== flip ? '←' : '→';
-  const insMark = (i, c) => {
+  const insMark = (i: number, c: number) => {
     const x = ins.get(i), loose = x && x.zygosity === 'het' && two && x.copy == null;
     return x && (x.zygosity !== 'het' || !two || x.copy === c || (loose && c === 0))
       ? <i className={`cv-ins${loose ? ' unk' : ''}`} data-tip={`${x.alt.length - 1} extra letter(s) after this one: ${clip(x.alt.slice(1), 30)}`} onClick={e => { e.stopPropagation(); pickV(x)(); }}>+</i> : null;
   };
-  const copyRow = c => idx.map((i, k) => {
+  const copyRow = (c: number) => idx.map((i, k) => {
     const a1 = alle[c].get(i), u = unk.get(i), b = base(i), mark = insMark(i, c);
     if (a1) return <button key={k} type="button" className={`cv-l cv-a cv-n${show(a1.ch)}${a1.ch === '–' ? ' gap' : ''}`} style={col(k)} tabIndex={-1} data-tip={variantTip(a1.x, names)} onClick={pickV(a1.x)}>{show(a1.ch)}{mark}</button>;
     if (u) return c === 0 && <button key={k} type="button" className="cv-l cv-a cv-u" style={col(k)} tabIndex={-1} data-tip={variantTip(u.x, names)} onClick={pickV(u.x)}>
@@ -353,7 +374,7 @@ const Line = memo(function Line({ L, o, m, v, flip, simple, names, who, cell, gu
       : <span key={k} className="cv-s none" style={col(k)} data-tip="Not read here">{mark || '?'}</span>;
   });
   const hasAa = idx.some(i => cod[i]), hasKnown = idx.some(i => gw.has(i) || cl.has(i));
-  return <div className={`cv-line${simple ? ' simple' : ''}`} style={{ '--n': m, '--cell': `${cell}px`, '--gut': `${gut}px` }}>
+  return <div className={`cv-line${simple ? ' simple' : ''}`} style={{ '--n': m, '--cell': `${cell}px`, '--gut': `${gut}px` } as CSSProperties}>
     {row('', idx.map((i, k) => (s0 + i) % 10 === 0 && <span key={k} className="cv-pos" style={col(k)}>{(s0 + i) % 20 === 0 || per <= 40 ? n0(s0 + i) : '·'}</span>), 'cv-ruler')}
     {hasAa && row(`Protein ${arrow}`, idx.map((i, k) => {
       const c = cod[i];
@@ -370,7 +391,7 @@ const Line = memo(function Line({ L, o, m, v, flip, simple, names, who, cell, gu
       : row(who, copyRow(0), 'cv-cp')}
     {hasKnown && row('Known here', idx.map((i, k) => {
       const g = gw.get(i), c = cl.get(i);
-      return (g || c) && <button key={k} type="button" className={`cv-kn${c ? ' cl' : ''}`} style={col(k)} tabIndex={-1} data-tip={g ? `Studied for ${g.trait}` : `ClinVar: ${c.sig}`}
-        onClick={() => v.select(g ? { kind: 'gwas', obj: g } : { kind: 'known', obj: c }, true)}>{c ? '▲' : '◆'}</button>;
+      return (g || c) && <button key={k} type="button" className={`cv-kn${c ? ' cl' : ''}`} style={col(k)} tabIndex={-1} data-tip={g ? `Studied for ${g.trait}` : `ClinVar: ${c!.sig}`}
+        onClick={() => v.select(g ? { kind: 'gwas', obj: g } : { kind: 'known', obj: c! }, true)}>{c ? '▲' : '◆'}</button>;
     }), 'cv-known')}</div>;
 }, (a, b) => a.rev === b.rev && a.sel === b.sel && a.tgt === b.tgt && a.flip === b.flip && a.simple === b.simple && a.per === b.per && a.copy === b.copy && a.names.join() === b.names.join());

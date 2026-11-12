@@ -1,8 +1,9 @@
 // Home, adding a genome, and privacy & sources.
 import { useEffect, useRef, useState } from 'react';
-import { S, emit, post, refreshGenomes, toast, useApp, useLoad } from '../store.js';
-import { Ext, Loaded } from '../ui.jsx';
-import { pct } from '../util.js';
+import { S, emit, post, refreshGenomes, toast, useApp, useLoad } from '../store.ts';
+import type { Json } from '../store.ts';
+import { Ext, Loaded } from '../ui.tsx';
+import { pct } from '../util.ts';
 
 export function Home() {
   useApp();
@@ -35,7 +36,7 @@ export function Home() {
 }
 
 // follows a new genome's import and analysis (S.watch, shown on this page), then opens it
-function watch(id) {
+function watch(id: string): void {
   const tick = async () => {
     await refreshGenomes();
     const g = S.genomes.find(x => x.id === id), done = !!g && (g.status === 'ready' || g.status === 'failed');
@@ -50,21 +51,22 @@ function watch(id) {
 export function AddPage() {
   useApp();
   const [progress, setProgress] = useState(0);
-  const upName = useRef(), upFile = useRef(), impName = useRef(), impPath = useRef();
+  const upName = useRef<HTMLInputElement>(null), upFile = useRef<HTMLInputElement>(null);
+  const impName = useRef<HTMLInputElement>(null), impPath = useRef<HTMLInputElement>(null);
   useEffect(() => () => { if (S.watch?.done) S.watch = null; }, []);  // a finished import is not shown on the next visit
   const upload = () => {
-    const f = upFile.current.files[0], name = upName.current.value.trim();
+    const f = upFile.current!.files![0], name = upName.current!.value.trim();
     if (!f || !name) return toast('Choose a file and enter a name');
     const x = new XMLHttpRequest();  // not fetch(): it reports the upload's progress
     x.open('POST', `/api/upload?name=${encodeURIComponent(name)}&filename=${encodeURIComponent(f.name)}`);
     x.setRequestHeader('X-Mendel', '1');
     x.upload.onprogress = e => setProgress(e.loaded / e.total);
-    x.onload = () => { let j = {}; try { j = JSON.parse(x.responseText); } catch { /* not JSON */ } if (x.status === 200) watch(j.started); else toast(j.error || `Upload failed (HTTP ${x.status})`); };
+    x.onload = () => { let j: Json = {}; try { j = JSON.parse(x.responseText); } catch { /* not JSON */ } if (x.status === 200) watch(j.started); else toast(j.error || `Upload failed (HTTP ${x.status})`); };
     x.onerror = () => toast('Upload failed: the server stopped it (name already used, not enough disk space, or not a VCF file).');
     x.send(f);
   };
   const importPath = async () => {
-    try { watch((await post('/import', { path: impPath.current.value.trim(), name: impName.current.value.trim() })).started); } catch (e) { toast(e.message); }
+    try { watch((await post('/import', { path: impPath.current!.value.trim(), name: impName.current!.value.trim() })).started); } catch (e) { toast((e as Error).message); }
   };
   const w = S.watch;
   return <>

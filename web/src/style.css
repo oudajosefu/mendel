@@ -180,7 +180,7 @@ body.advanced span.adv { display: inline; }
 .steps li.phase { font-weight: 600; }
 .answer { margin-top: 12px; line-height: 1.6; max-width: 820px; overflow-wrap: break-word; }
 .answer > :first-child, .answer > .md:first-child > :first-child { margin-top: 0; }
-.answer .md { display: contents; }  /* a run of Markdown between two figures (web/src/ai.jsx) */
+.answer .md { display: contents; }  /* a run of Markdown between two figures (web/src/ai.tsx) */
 .answer h3 { font-size: 17px; margin: 22px 0 8px; }
 .answer h4 { font-size: 15px; margin: 18px 0 6px; }
 .answer ul, .answer ol { padding-left: 24px; margin: 0 0 12px; }
@@ -261,7 +261,7 @@ body.advanced span.adv { display: inline; }
 .sim-kids { grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr)); margin-bottom: 4px; }
 .sim-kids svg { max-width: 460px; display: block; }
 .sim-kids .kv { font-size: 13.5px; }
-/* chromosome view (web/src/chromosomes.jsx, viewer.jsx, viewer-detail.jsx): the karyogram, the viewer and its DNA letters, the buttons that open it */
+/* chromosome view (web/src/chromosomes.tsx, viewer.tsx, viewer-detail.tsx): the karyogram, the viewer and its DNA letters, the buttons that open it */
 :root {
   /* base colours that stay apart for colour-blind readers and pass 4.5:1 as text (docs/RESEARCH.md §13); --cv-on: text on a base tile */
   --cv-A: #00805c; --cv-C: #0072b2; --cv-G: #1a1a1a; --cv-T: #c24e00; --cv-on: #ffffff;

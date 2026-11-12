@@ -1,23 +1,30 @@
 // Building blocks the pages share: badges, consent gates, variant tables, the 100-icon risk array. A variant or gene
 // they list carries a small button (Chip) that opens it in the chromosome view.
 import { Component, Fragment } from 'react';
-import { Chip, site } from './chromosomes.jsx';
-import { S, consented, grant, revoke, viewingName } from './store.js';
-import { asList, clip, pct, str } from './util.js';
+import type { ReactNode } from 'react';
+import { Chip, site } from './chromosomes.tsx';
+import { S, consented, grant, revoke, viewingName } from './store.ts';
+import type { Json, Load } from './store.ts';
+import { asList, clip, pct, str } from './util.ts';
 
-export const Badge = ({ kind = '', children }) => <span className={`badge ${kind}`}>{children}</span>;
-export function Evidence({ e }) {
+// what a page gets (App.tsx): its #/ address's decoded parts, and its ?query
+export interface PageProps { args: string[]; q: URLSearchParams }
+
+export const Badge = ({ kind = '', children }: { kind?: string; children?: ReactNode }) => <span className={`badge ${kind}`}>{children}</span>;
+const EVIDENCE: Record<string, string> = { strong: 'good', moderate: 'warn', weak: '', high: 'good', medium: 'warn', low: 'bad' };
+const CONFIDENCE: Record<string, string> = { high: 'good', medium: 'warn', low: 'bad' };
+export function Evidence({ e }: { e?: string | null }) {
   if (!e) return null;
-  const k = { strong: 'good', moderate: 'warn', weak: '', high: 'good', medium: 'warn', low: 'bad' }[String(e).toLowerCase()] ?? '';
+  const k = EVIDENCE[String(e).toLowerCase()] ?? '';
   return <Badge kind={k}>{`${e} evidence`.replace('evidence evidence', 'evidence')}</Badge>;
 }
-export const Confidence = ({ c }) => c ? <Badge kind={{ high: 'good', medium: 'warn', low: 'bad' }[c] || ''}>{c} confidence</Badge> : null;
+export const Confidence = ({ c }: { c?: string | null }) => c ? <Badge kind={CONFIDENCE[c] || ''}>{c} confidence</Badge> : null;
 // a link to a public page, opened in a new tab
-export const Ext = ({ href, children }) => <a href={href} target="_blank" rel="noopener">{children}</a>;
-export const Join = ({ items, by = ' · ' }) => items.map((x, i) => <Fragment key={i}>{i > 0 && by}{x}</Fragment>);
+export const Ext = ({ href, children }: { href: string; children?: ReactNode }) => <a href={href} target="_blank" rel="noopener">{children}</a>;
+export const Join = ({ items, by = ' · ' }: { items: ReactNode[]; by?: ReactNode }) => items.map((x, i) => <Fragment key={i}>{i > 0 && by}{x}</Fragment>);
 
 // 100-icon array: absolute risk with a fixed denominator (risk-communication best practice)
-export function IconArray({ p, label = 'affected', color = 'var(--bad)' }) {
+export function IconArray({ p, label = 'affected', color = 'var(--bad)' }: { p?: number | null; label?: string; color?: string }) {
   const n = Math.round((p || 0) * 100);
   // the other icons are outlined: a surface-2 fill was nearly invisible on cards, hiding the denominator
   return <div className="row" style={{ gap: 14, alignItems: 'center' }}>
@@ -30,7 +37,7 @@ export function IconArray({ p, label = 'affected', color = 'var(--bad)' }) {
 
 // ------------------------------------------------------------------ consent gates
 
-export const GATES = {
+export const GATES: Record<string, [title: string, text: string]> = {
   health: ['Medically actionable findings', 'This section can reveal genetic variants linked to serious conditions such as hereditary cancers or heart disease. A finding here is not a diagnosis: every result must be confirmed by a clinical laboratory, and a genetic counsellor can help you understand it. Results can also have implications for your blood relatives.'],
   apoe: ['APOE and Alzheimer disease risk', 'This includes your APOE genotype, which is associated with Alzheimer’s disease risk. There is no treatment that prevents Alzheimer’s based on this result, and many people prefer not to know. You can come back to this later.'],
   prs: ['Polygenic scores', 'This section includes estimates for breast, prostate and colorectal cancer, heart disease, diabetes and Alzheimer disease. Polygenic scores add up thousands of small genetic effects: they describe tendencies, not destinies, are less accurate for people of Middle Eastern ancestry than for Europeans, and must never be used to make medical decisions on their own.'],
@@ -41,7 +48,7 @@ export const GATES = {
 
 // children show once the viewer agreed to see them. nested: a gate inside a page whose other content stays readable
 // ("Not now" would leave that page)
-export function Gate({ k, nested = false, children }) {
+export function Gate({ k, nested = false, children }: { k: string; nested?: boolean; children?: ReactNode }) {
   if (consented(k)) return children;
   const [title, text] = GATES[k], H = nested ? 'h3' : 'h2', who = ['family', 'couple'].includes(k) ? '' : viewingName();
   return <div className="card consent"><H>{title}</H><p>{text}</p>
@@ -49,16 +56,16 @@ export function Gate({ k, nested = false, children }) {
     <div className="row"><button type="button" className="btn" onClick={() => grant(k)}>I understand — show me</button>
       {!nested && <a className="btn ghost" href="#/">Not now</a>}</div></div>;
 }
-export const RevokeLink = ({ k }) => consented(k)
+export const RevokeLink = ({ k }: { k: string }) => consented(k)
   ? <p className="footnote"><a href="#" onClick={e => { e.preventDefault(); revoke(k); }}>Hide these results again</a></p> : null;
 
-export const AskLink = ({ who, q, label = 'Ask AI about this' }) =>
-  <a className="btn ghost small ask-link" href={`#/ask?who=${encodeURIComponent([].concat(who).join(','))}&q=${encodeURIComponent(q)}`}>✦ {label}</a>;
+export const AskLink = ({ who, q, label = 'Ask AI about this' }: { who: string | string[]; q: string; label?: string }) =>
+  <a className="btn ghost small ask-link" href={`#/ask?who=${encodeURIComponent([who].flat().join(','))}&q=${encodeURIComponent(q)}`}>✦ {label}</a>;
 
 // ------------------------------------------------------------------ results
 
-export function Limitations({ r }) {
-  const lim = r.limitations || [], src = r.sources || [];
+export function Limitations({ r }: { r: Json }) {
+  const lim: (string | Json)[] = r.limitations || [], src: (string | Json)[] = r.sources || [];
   if (!lim.length && !src.length) return null;
   return <div className="card"><details><summary>Limitations & sources</summary>
     {lim.length > 0 && <ul>{lim.map((l, i) => <li key={i}>{typeof l === 'string' ? l : l.text || JSON.stringify(l)}</li>)}</ul>}
@@ -67,16 +74,16 @@ export function Limitations({ r }) {
   </details></div>;
 }
 
-export function VariantLine({ v }) {
+export function VariantLine({ v }: { v?: Json | null }) {
   if (!v) return null;
   return <><span className="mono">{v.gene ? v.gene + ' ' : ''}{v.hgvs_p || ''}</span>{' '}
     <span className="muted mono">{`${v.chrom}:${(+v.pos).toLocaleString()} ${v.ref}>${v.alt}`}{v.rsid ? ' · ' + v.rsid : ''}</span>{' '}
     <Chip target={site(v)} name={v.rsid || v.hgvs_p || `${v.chrom}:${v.pos}`} /></>;
 }
 
-export function VariantTable({ vs, cols = ['gene', 'hgvs_p', 'consequence', 'zygosity', 'clinvar', 'confidence', 'locus'] }) {
+export function VariantTable({ vs, cols = ['gene', 'hgvs_p', 'consequence', 'zygosity', 'clinvar', 'confidence', 'locus'] }: { vs?: Json[] | null; cols?: string[] }) {
   if (!vs?.length) return <p className="muted">None.</p>;
-  const cell = (v, c) => {
+  const cell = (v: Json, c: string): ReactNode => {
     if (c === 'locus') return <><span className="mono">{`${v.chrom}:${v.pos} ${clip(String(v.ref), 24)}>${clip(String(v.alt), 24)}`}</span>{' '}
       <Chip target={site(v)} name={v.rsid || v.hgvs_p || `${v.chrom}:${v.pos}`} />
       {v.rsid && <><br /><Ext href={`https://www.ncbi.nlm.nih.gov/snp/${v.rsid}`}>{v.rsid}</Ext></>}</>;
@@ -91,7 +98,7 @@ export function VariantTable({ vs, cols = ['gene', 'hgvs_p', 'consequence', 'zyg
 }
 
 // extra: [[column heading, row => cell]]
-export function CoverageTable({ cov, extra = [] }) {
+export function CoverageTable({ cov, extra = [] }: { cov?: Json[] | Json | null; extra?: [string, (r: Json) => ReactNode][] }) {
   const rows = Array.isArray(cov) ? cov : Object.entries(cov || {}).map(([gene, c]) => ({ gene, ...c }));
   if (!rows.length) return null;
   const part = rows.filter(r => r.status ? /partial|not.assess|not_assess/i.test(r.status)
@@ -103,19 +110,19 @@ export function CoverageTable({ cov, extra = [] }) {
     </tbody></table></div></details>;
 }
 
-export const listItems = xs => asList(xs).map((x, i) => <li key={i}>{str(x)}</li>);
+export const listItems = (xs: unknown): ReactNode[] => asList(xs).map((x, i) => <li key={i}>{str(x)}</li>);
 
 // ------------------------------------------------------------------ loading and errors
 
-const Failed = ({ e }) => <div className="card"><h3>Something went wrong</h3><p className="muted">{e.message}</p></div>;
+const Failed = ({ e }: { e: Error }) => <div className="card"><h3>Something went wrong</h3><p className="muted">{e.message}</p></div>;
 // s from useLoad(): Loading… until it has loaded, then children(data)
-export function Loaded({ s, children }) {
+export function Loaded<T>({ s, children }: { s: Load<T>; children: (data: T) => ReactNode }) {
   if (s.error) return <Failed e={s.error} />;
-  return 'data' in s ? children(s.data) : <p className="muted">Loading…</p>;
+  return 'data' in s ? children(s.data as T) : <p className="muted">Loading…</p>;
 }
-export class Boundary extends Component {
-  state = { error: null };
-  static getDerivedStateFromError(error) { return { error }; }
+export class Boundary extends Component<{ children?: ReactNode; quiet?: boolean }, { error: Error | null }> {
+  state: { error: Error | null } = { error: null };
+  static getDerivedStateFromError(error: Error) { return { error }; }
   // quiet: an extra that fails is left out, instead of the page saying that something went wrong
   render() { return !this.state.error ? this.props.children : this.props.quiet ? null : <Failed e={this.state.error} />; }
 }

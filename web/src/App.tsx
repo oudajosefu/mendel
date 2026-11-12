@@ -1,21 +1,23 @@
 // The shell: top bar, Access menu, sections, the page for the current #/ address, toasts, chart tooltips and the
 // chromosome view's quick look.
 import { useEffect, useLayoutEffect, useRef } from 'react';
-import { Access, AccessButton } from './access.jsx';
-import { Tip } from './figures.jsx';
-import { S, MODULES, boot, choosePerson, person, setAdvanced, useApp } from './store.js';
-import { Boundary } from './ui.jsx';
-import { QuickLook } from './viewer.jsx';
-import { AboutPage, AddPage, Home } from './pages/home.jsx';
-import { DataPage, ModulePage, Overview } from './pages/person.jsx';
-import { FamilyPage } from './pages/family.jsx';
-import { CouplePage } from './pages/couple.jsx';
-import { ConditionPage, ExplorePage, GenePage } from './pages/explorer.jsx';
-import { ChromosomesPage } from './pages/chromosomes.jsx';
-import { AskPage } from './pages/ask.jsx';
+import type { ComponentType } from 'react';
+import { Access, AccessButton } from './access.tsx';
+import { Tip } from './figures.tsx';
+import { S, MODULES, boot, choosePerson, person, setAdvanced, useApp } from './store.ts';
+import { Boundary } from './ui.tsx';
+import type { PageProps } from './ui.tsx';
+import { QuickLook } from './viewer.tsx';
+import { AboutPage, AddPage, Home } from './pages/home.tsx';
+import { DataPage, ModulePage, Overview } from './pages/person.tsx';
+import { FamilyPage } from './pages/family.tsx';
+import { CouplePage } from './pages/couple.tsx';
+import { ConditionPage, ExplorePage, GenePage } from './pages/explorer.tsx';
+import { ChromosomesPage } from './pages/chromosomes.tsx';
+import { AskPage } from './pages/ask.tsx';
 
 // #/ addresses (the part before any ?query) and their pages, which get the address's decoded parts (args) and its query (q)
-const ROUTES = [
+const ROUTES: [RegExp, ComponentType<PageProps>][] = [
   [/^#?\/?$/, Home],
   [/^#\/add$/, AddPage],
   [/^#\/about$/, AboutPage],
@@ -31,7 +33,7 @@ const ROUTES = [
   [/^#\/(?:chromosomes|region)\/(.+)$/, ChromosomesPage],  // #/region: links from before the chromosome view
   [/^#\/ask$/, AskPage],
 ];
-const decode = x => { try { return decodeURIComponent(x); } catch { return x; } };
+const decode = (x: string): string => { try { return decodeURIComponent(x); } catch { return x; } };
 
 function Page() {
   const h = S.hash, i = h.indexOf('?'), path = i < 0 ? h : h.slice(0, i), q = new URLSearchParams(i < 0 ? '' : h.slice(i + 1));
@@ -44,7 +46,7 @@ function Page() {
 
 function Nav() {
   const p = person(), h = S.hash, cur = /^#\/(gene|condition)\//.test(h) ? '#/explore' : /^#\/(chromosomes|region)\b/.test(h) ? '#/chromosomes' : h;
-  const link = (href, label) => {
+  const link = (href: string, label: string) => {
     const on = cur === href || (href !== '#/' && cur.startsWith(href + '?'));
     return <a key={href} href={href} className={on ? 'on' : undefined} aria-current={on ? 'page' : undefined}>{label}</a>;
   };
@@ -59,19 +61,19 @@ function Nav() {
 
 export default function App() {
   useApp();
-  const main = useRef();
+  const main = useRef<HTMLElement>(null);
   useEffect(() => { document.body.classList.toggle('advanced', S.advanced); }, [S.advanced]);
   useEffect(() => { boot(); }, []);
   // a new page starts at the top, and the keyboard and screen readers move to it, unless the page focused a field
   // itself or the focus is on the header's person or in the Access menu
   useLayoutEffect(() => {
     window.scrollTo(0, 0);
-    const a = document.activeElement;
-    if (!main.current.contains(a) && a?.id !== 'person' && !document.getElementById('access').contains(a)) main.current.focus({ preventScroll: true });
+    const a = document.activeElement, m = main.current!;
+    if (!m.contains(a) && a?.id !== 'person' && !document.getElementById('access')!.contains(a)) m.focus({ preventScroll: true });
   }, [S.hash]);
   useEffect(() => {  // the tab's title follows the page's heading
-    const m = main.current, o = new MutationObserver(() => {
-      const h1 = m.querySelector('h1'), t = (h1 ? h1.textContent.replace(/\s+/g, ' ').trim() + ' · ' : '') + 'Mendel';
+    const m = main.current!, o = new MutationObserver(() => {
+      const h1 = m.querySelector('h1'), t = (h1 ? h1.textContent!.replace(/\s+/g, ' ').trim() + ' · ' : '') + 'Mendel';
       if (document.title !== t) document.title = t;
     });
     o.observe(m, { childList: true, subtree: true, characterData: true });
