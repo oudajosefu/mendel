@@ -5,7 +5,7 @@ import json
 from . import core
 from .server import route
 
-for _name in ('explorer', 'couple', 'family_api', 'settings', 'ai'):
+for _name in ('explorer', 'chromosomes', 'couple', 'family_api', 'settings', 'ai'):
     try:
         importlib.import_module(f'.{_name}', __package__)
     except ModuleNotFoundError as e:

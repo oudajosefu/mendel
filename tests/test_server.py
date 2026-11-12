@@ -87,6 +87,20 @@ class ServerTest(unittest.TestCase):
             self.assertEqual(r.status, 404, gid)
             self.assertIn('no genome', json.loads(body)['error'])
 
+    def test_the_chromosome_view_serves_the_bands_and_checks_its_window(self):
+        r, body = self.request('GET', '/api/chromosomes')
+        cs = json.loads(body)['chromosomes']
+        self.assertEqual((r.status, [c['name'] for c in cs]), (200, core.CHROMS))
+        self.assertEqual(cs[0]['bands'][0], [1, 2300000, 'p36.33', 'gneg'])
+        r, body = self.request('GET', '/api/chromosomes/locate?q=7q31.2')
+        self.assertEqual((r.status, json.loads(body)['start']), (200, 115000001))
+        r, _ = self.request('GET', '/api/chromosomes/locate?q=7q99')
+        self.assertEqual(r.status, 404)
+        for path in ('/api/chromosomes/view', '/api/chromosomes/marks', '/api/chromosomes/view?genome=nobody&chrom=1&start=1&end=2',
+                     '/api/chromosomes/marks?genome=../../etc'):
+            r, _ = self.request('GET', path)
+            self.assertIn(r.status, (400, 404), path)
+
     def test_api_keys_never_reach_the_browser(self):
         from mendel import ai
         key = 'sk-test-0123456789abcdefSECRET'

@@ -45,6 +45,7 @@ mendel/
   family.py      kinship (KING-robust), trios, Mendel errors, sibling inheritance map (HMM)
   couple.py      exact Mendelian couple risks + meiosis simulator (off by default) + validation against real children
   explorer.py    search + gene/condition/region views              (kb: explorer_*)
+  chromosomes.py chromosome view: bands, result marks, windows down to the DNA letters  (data/cytobands.json)
   ai.py          Ask AI: tools, consent enforcement, prompts, budgets, routes (provider-neutral)
   ai_claude.py   Ask AI provider: Claude via the anthropic SDK (web search/fetch, effort, fallbacks)
   ai_openai.py   Ask AI provider: any OpenAI-compatible chat API, standard library only
@@ -150,6 +151,10 @@ Module-specific `items` are documented at the top of each module file.
 | GET | `/gene/<symbol>?genome=` | gene card + the person's variants + known ClinVar variants + coverage |
 | GET | `/condition/<id>?genome=` | condition card + linked genes + the person's relevant variants |
 | GET | `/region?genome=&chrom=&start=&end=` | variants in a window |
+| GET | `/chromosomes` | the ideogram: every chromosome's length, centromere and cytogenetic bands |
+| GET | `/chromosomes/marks?genome=&unlocked=` | where a person's results sit, and how many copies of each chromosome they have |
+| GET | `/chromosomes/view?genome=&chrom=&start=&end=&unlocked=` | one window: genes, marks, the person's variants, read confidence, known records, DNA letters and codons, as much as its width allows |
+| GET | `/chromosomes/locate?q=&genome=` | where a gene, rsID, band, chromosome or position is (several, comma-separated) |
 | GET | `/ai/status` | AI providers, readiness, models (never keys), depths |
 | POST/DELETE | `/ai/settings` | save a provider's key/address/models (checked with the provider) / forget them |
 | POST | `/ai/models` `{provider, base_url}` | model ids an OpenAI-compatible endpoint offers |
