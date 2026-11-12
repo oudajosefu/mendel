@@ -1,8 +1,9 @@
 # Contributing to Mendel
 
 Thank you for helping. Mendel is deliberately small and plain: the Python standard library plus the bcftools,
-samtools and htslib command-line tools, and a web UI in vanilla JavaScript with no build step. Contributions that
-keep it that way are the easiest to accept.
+samtools and htslib command-line tools, and a web UI in React with no other libraries. The UI is built ahead of time
+into `web/dist`, which is committed, so running Mendel needs only Python. Contributions that keep it that way are the
+easiest to accept.
 
 ## Privacy comes first
 
@@ -14,8 +15,8 @@ keep it that way are the easiest to accept.
 * `data/` (genomes and results) and `resources/` (downloaded reference data) are git-ignored. Check `git status`
   before you commit.
 * No telemetry, and no new network calls unless they are opt-in and documented.
-* No new runtime dependencies. The optional `anthropic` SDK for Claude in Ask AI is the one exception; if you think
-  another is needed, open an issue first.
+* No new runtime dependencies. The optional `anthropic` SDK for Claude in Ask AI is the one exception, and the web UI
+  bundles only React; if you think another is needed, open an issue first.
 
 ## Development setup
 
@@ -38,6 +39,23 @@ mendel serve
 To keep your own genomes apart from a development checkout, point Mendel at other folders:
 `MENDEL_DATA=/path/to/data MENDEL_RESOURCES=/path/to/resources mendel serve`.
 
+### The web UI
+
+The UI is React in `web/src` (`App.jsx` holds the shell and the routes, `pages/` a file per area, `store.js` the state
+that outlives a page: the genomes, the opt-ins and Ask AI's conversations). Vite builds it into `web/dist`, which
+`mendel serve` serves. To change it you need Node.js 20.19 or newer:
+
+```bash
+cd web
+npm ci            # the build tools, into web/node_modules
+npm run dev       # the UI with hot reload at http://127.0.0.1:5173, over the API of a running mendel serve
+npm run build     # writes web/dist: commit it with your change
+```
+
+`npm run dev` uses the API of `mendel serve` on its default port; for one started with `--port 8800`, run
+`MENDEL_API=http://127.0.0.1:8800 npm run dev`. A sensitive section stays behind `<Gate>` (in `web/src/ui.jsx`), in
+every place it can appear.
+
 ## Checks
 
 Run these before opening a pull request. CI runs the same on Linux and macOS.
@@ -45,8 +63,8 @@ Run these before opening a pull request. CI runs the same on Linux and macOS.
 ```bash
 python3 -m unittest                                        # unit tests: no genomes or reference data needed
 ruff check .                                               # lint (CI uses ruff 0.11.2: uvx ruff@0.11.2 check .)
-node --check web/app.js                                    # the UI's JavaScript parses
-node tests/md_check.js                                     # Ask AI's Markdown renderer on what models write
+npm run build --prefix web && git status -s web/dist      # the UI builds, and the committed web/dist is up to date
+node tests/md_check.mjs                                    # Ask AI's Markdown renderer on what models write
 uv run --with anthropic python3 -B -m mendel.ai_claude     # Ask AI's loop against a scripted model, no API calls
 ```
 

@@ -1,10 +1,8 @@
-// The Ask AI answer renderer (md in web/app.js) on what models write: lists nested by indentation and numbered across
-// blank lines, star alleles inside bold, tables, quotes, code, line breaks, and nothing unescaped. Run: node tests/md_check.js
-'use strict';
-const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
+// The Ask AI answer renderer (md in web/src/md.js) on what models write: lists nested by indentation and numbered across
+// blank lines, star alleles inside bold, tables, quotes, code, line breaks, and nothing unescaped. Run: node tests/md_check.mjs
+import assert from 'node:assert/strict';
+import { md } from '../web/src/md.js';
 
-const src = fs.readFileSync(path.join(__dirname, '..', 'web', 'app.js'), 'utf8'), from = src.indexOf('const MD = ');
-const md = vm.runInNewContext(`${src.match(/^const esc = .*$/m)[0]}\n${src.slice(from, src.indexOf('\n}\n', from) + 3)}\nmd`);
 const a = (u, t) => `<a href="${u}" target="_blank" rel="noopener">${t}</a>`;
 
 assert.equal(md('1. **CYP2C19*2**: one copy\n   - 38 reads\n     - GQ 99\n\n2. *17: not carried'),

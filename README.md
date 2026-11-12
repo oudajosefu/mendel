@@ -232,9 +232,9 @@ provider gVCF ─► copy + index ─► bcftools norm/csq (Ensembl 116) + ClinV
 ```
 
 Mendel is written in plain Python (standard library only) around the bcftools, samtools and htslib command-line
-tools, with a single-page UI in vanilla JavaScript and no build step. Published algorithms (PharmCAT's named-allele
-matcher, HaploGrep's classifier, supervised admixture, KING kinship) are re-implemented natively against their open
-data.
+tools, with a single-page UI in React that the repository carries ready-built, so running Mendel needs no Node.js.
+Published algorithms (PharmCAT's named-allele matcher, HaploGrep's classifier, supervised admixture, KING kinship) are
+re-implemented natively against their open data.
 
 ## Validation
 

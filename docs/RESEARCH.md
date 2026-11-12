@@ -409,7 +409,7 @@ A small, curated, evidence-labelled pack (`traits.py`), and nothing stigmatising
 |---|---|---|---|---|
 | Synonym-aware condition search | SQLite FTS over MONDO labels and synonyms (CC BY 4.0) [155], MedlinePlus Genetics names [158] and Orphanet names (CC BY 4.0) [157]; MONDO IDs as join keys (also used by GenCC and the PGS Catalog) | Strong | Yes | MVP |
 | Gene–disease validity layer | GenCC (CC0; weekly; 20 downloads per IP per day; OMIM content excluded) [154]; ClinGen validity, dosage and actionability (CC0) [168][169]; hide Limited/Disputed/Refuted links in the lay view | Strong | Yes | MVP |
-| Gene-region view | MANE v1.5 transcripts (19,363 MANE Select) [163] or the Ensembl 116 GFF3 [164]; the person's variants plus REF_CERTIFIED / UNCERTIFIED / NOT_ASSESSED stretches and Manta/Canvas overlaps. `ARCHITECTURE.md` uses vanilla JS; igv.js 3.8 (MIT, single bundle, local reference with alias map) is the drop-in option if a full browser is wanted [189] | Strong | Yes | MVP |
+| Gene-region view | MANE v1.5 transcripts (19,363 MANE Select) [163] or the Ensembl 116 GFF3 [164]; the person's variants plus REF_CERTIFIED / UNCERTIFIED / NOT_ASSESSED stretches and Manta/Canvas overlaps. `ARCHITECTURE.md` uses React; igv.js 3.8 (MIT, single bundle, local reference with alias map) is the drop-in option if a full browser is wanted [189] | Strong | Yes | MVP |
 | ClinVar panel | Classification, stars, conflicts, conditions, release date [36][37] | Strong | Yes | MVP |
 | Plain-language condition and gene pages | MedlinePlus Genetics summaries (public-domain text; images excluded; attribution "Courtesy of MedlinePlus from the National Library of Medicine") [158][282] | Strong | Yes | MVP |
 | Professional gene cards | NCBI Gene summaries [159], UniProt function/disease text (CC BY 4.0) [160], gnomAD v4.1.2 constraint (LOEUF, pLI) [162] | Strong | Yes | v2 |
@@ -664,7 +664,7 @@ Analysis core — no network (Python stdlib + bcftools/htslib/samtools)
                                                      ▼
 resources/kb.sqlite (versioned knowledge) · data/genomes/<id>/results/*.json · consent ledger
                                                      ▼
-server.py on 127.0.0.1 (vanilla JS UI; optional igv.js) · printable clinician pages
+server.py on 127.0.0.1 (React UI; optional igv.js) · printable clinician pages
 Updater (separate process; whole public files only; checksums; no genome access)
 Development only: oracle tools (PharmCAT, Haplogrep 3, PLINK 2, somalier, Yleaf, fastmixture, pgsc_calc, VEP Docker)
 Optional future add-ons: FASTQ baiting → mini-BAMs → T1K, CYP2D6 consensus, SMN1 caller, ExpansionHunter

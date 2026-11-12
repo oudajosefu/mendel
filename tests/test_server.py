@@ -1,5 +1,5 @@
 """The local server's guards: loopback Host names only, no cross-site or header-less writes, nothing served from
-outside web/, genome ids checked before any route sees them, and API keys never sent to the browser."""
+outside web/dist/, genome ids checked before any route sees them, and API keys never sent to the browser."""
 import http.client
 import json
 import threading
@@ -40,7 +40,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(r.getheader('X-Frame-Options'), 'DENY')
         self.assertEqual(r.getheader('X-Content-Type-Options'), 'nosniff')
         self.assertEqual(r.getheader('Referrer-Policy'), 'no-referrer')
-        r, _ = self.request('GET', '/app.js')
+        r, _ = self.request('GET', '/assets/index.js')
         self.assertEqual(r.getheader('Content-Type'), 'text/javascript')
 
     def test_nothing_outside_web_is_served(self):

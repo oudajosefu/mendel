@@ -179,7 +179,8 @@ body.advanced span.adv { display: inline; }
 .steps li.err .ico { color: var(--warn); }
 .steps li.phase { font-weight: 600; }
 .answer { margin-top: 12px; line-height: 1.6; max-width: 820px; overflow-wrap: break-word; }
-.answer > :first-child { margin-top: 0; }
+.answer > :first-child, .answer > .md:first-child > :first-child { margin-top: 0; }
+.answer .md { display: contents; }  /* a run of Markdown between two figures (web/src/ai.jsx) */
 .answer h3 { font-size: 17px; margin: 22px 0 8px; }
 .answer h4 { font-size: 15px; margin: 18px 0 6px; }
 .answer ul, .answer ol { padding-left: 24px; margin: 0 0 12px; }

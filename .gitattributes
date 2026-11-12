@@ -1,0 +1,2 @@
+# the built web UI (npm run build in web/): GitHub folds it in diffs
+web/dist/** linguist-generated=true

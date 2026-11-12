@@ -1,0 +1,239 @@
+// Ask AI's conversations, shared by the Ask page ('ask') and the couple planner's panel ('plan'). An AI the user set up
+// (their own Claude API key, or any OpenAI-compatible provider) looks evidence up through Mendel's tools; only what it
+// looks up is sent, only for the people the viewer included (each with an AI consent), and sections the viewer has not
+// unlocked stay withheld (enforced by the server, mendel/ai.py). A question streams in as NDJSON events, kept on the
+// turn object; each turn shows what the AI checked, its answer with figures, and its sources.
+import { memo, useLayoutEffect, useRef } from 'react';
+import { aiAgreed } from './access.jsx';
+import { Figure } from './figures.jsx';
+import { md, mdBlocks } from './md.js';
+import { S, aiWhere, emit, store, toast, useApp } from './store.js';
+import { Badge, Ext } from './ui.jsx';
+import { clip } from './util.js';
+
+export const newTurn = (q, who) => ({ q, who: who.join(), where: aiWhere(), steps: [], live: '', answer: '', draft: '', reads: [], cites: new Map(),
+  searched: 0, status: 'running', meta: {}, rev: 0 });
+
+// the depth and model the pickers show (saved in this browser), shared by the Ask page and the couple planner's panel
+export function aiChoice() {
+  const st = S.aiStatus, pv = st.providers[st.provider] || {}, models = pv.models || [];
+  const d = store.get('ai:depth'), want = store.get(`ai:model:${st.provider}`) || pv.default_model;
+  return { depth: st.depths.some(x => x.id === d) ? d : st.default_depth, model: models.some(m => m.id === want) ? want : models[0]?.id };
+}
+export function AiOpts({ id }) {
+  useApp();
+  const st = S.aiStatus, pv = st.providers[st.provider] || {}, models = pv.models || [], { depth, model } = aiChoice();
+  const d = st.depths.find(x => x.id === depth) || st.depths[0], m = models.find(x => x.id === model);
+  return <>
+    <div className="row ask-opts"><span className="k">Depth</span>
+      <div className="seg" role="radiogroup" aria-label="Depth">{st.depths.map(x => <label key={x.id} title={x.note}>
+        <input type="radio" name={`${id}-depth`} value={x.id} checked={x.id === depth} onChange={() => { store.set('ai:depth', x.id); emit(); }} /><span>{x.label}</span></label>)}</div>
+      {models.length > 0 && <><label className="k" htmlFor={`${id}-model`}>Model</label>
+        <select id={`${id}-model`} value={model} onChange={e => { store.set(`ai:model:${st.provider}`, e.target.value); emit(); }}>
+          {models.map(x => <option key={x.id} value={x.id}>{x.label}</option>)}</select></>}</div>
+    <p className="muted">{d.note}. {pv.priced ? `Stops at about $${d.cap} of API credit.` : `Up to ${d.tools} genome look-ups.`}{m?.note ? ` ${m.label}: ${m.note}.` : ''}</p>
+  </>;
+}
+
+// ------------------------------------------------------------------ streaming
+
+// streams one answer into a conversation (S.ask or S.plan); the turn's own Stop button aborts it
+export async function streamAnswer(conv, t, body) {
+  const c = S[conv];
+  let i = c.turns.indexOf(t);  // a turn that goes on (body.resume) streams into its own card
+  if (i < 0) {
+    i = c.turns.push(t) - 1;
+    requestAnimationFrame(() => {  // drawn by now: into view, clear of the sticky top bar however it wraps
+      const el = document.getElementById(`${conv}-turn-${i}`);
+      if (el && conv === 'ask') el.style.scrollMarginTop = `${document.querySelector('.top').offsetHeight + 16}px`;
+      el?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    });
+  }
+  Object.assign(t, { status: 'running', error: null });
+  const ctrl = c.running = new AbortController();
+  let frame = 0;
+  const paint = () => { frame = 0; t.rev++; emit(conv); };
+  paint();
+  try {
+    const r = await fetch('/api/ai/ask', { method: 'POST', signal: ctrl.signal, headers: { 'X-Mendel': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (!r.ok) { let m = r.statusText; try { m = (await r.json()).error || m; } catch { /* not JSON */ } if (r.status === 404) t.job = null; throw new Error(m); }
+    const reader = r.body.getReader(), dec = new TextDecoder();
+    let buf = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let n;
+      while ((n = buf.indexOf('\n')) >= 0) { const line = buf.slice(0, n); buf = buf.slice(n + 1); if (line.trim()) onEvent(t, JSON.parse(line)); }
+      if (!frame) frame = requestAnimationFrame(paint);
+    }
+    if (t.status === 'running') { t.status = t.answer ? 'done' : 'error'; if (!t.answer) t.error = 'The answer stopped unexpectedly.'; }
+  } catch (e) {
+    ctrl.abort();  // a broken stream is closed too, so Mendel stops the question at its next step, ready to go on
+    t.status = e.name === 'AbortError' ? 'stopped' : 'error';
+    // TypeError: the browser lost the stream (Safari: "Error in input stream", Chrome: "network error")
+    if (e.name !== 'AbortError') t.error = e.name === 'TypeError' ? `The connection to Mendel was lost (${e.message}).` : e.message;
+    if (!t.answer && t.live) { t.answer = t.live; t.live = ''; }
+  }
+  c.running = null;
+  cancelAnimationFrame(frame);
+  paint();
+}
+
+function onEvent(t, e) {
+  const last = () => t.steps[t.steps.length - 1];
+  switch (e.type) {
+    case 'text': t.live += e.text; break;
+    case 'note_start': t.steps.push({ kind: 'note', text: '' }); break;
+    case 'note': if (last()?.kind !== 'note') t.steps.push({ kind: 'note', text: '' }); last().text += e.text; break;
+    case 'tool': t.steps.push({ kind: 'tool', text: e.label }); break;
+    case 'tool_done': {
+      const s = [...t.steps].reverse().find(x => x.kind === 'tool' && !x.done);
+      if (s) Object.assign(s, { done: true, error: e.error, detail: e.summary });
+      for (const p of e.papers || []) if (p.read && p.url && !t.reads.some(y => y.url === p.url)) t.reads.push(p);
+      break;
+    }
+    case 'web': t.steps.push({ kind: 'web', done: true, text: e.name === 'web_search' ? `Searched the web for “${e.input?.query || ''}”`
+      : e.name === 'web_fetch' ? `Read ${e.input?.url || 'a web page'}` : 'Filtered the search results' }); break;
+    case 'sources':
+      if (e.kind === 'search') t.searched += e.items.length;
+      else for (const x of e.items) if (!t.reads.some(y => y.url === x.url)) t.reads.push(x);
+      break;
+    case 'cite':
+      for (const x of e.refs) if (!t.cites.has(x.url)) t.cites.set(x.url, { n: t.cites.size + 1, ...x });
+      t.live += e.refs.map(x => ` [${t.cites.get(x.url).n}](${x.url})`).join('');
+      break;
+    case 'turn':
+      if (e.kind === 'final') { t.answer = t.live; t.stop = e.stop; }
+      else if (t.live.trim()) t.steps.push({ kind: 'note', text: t.live.trim() });
+      t.live = '';
+      break;
+    case 'phase':
+      if (e.phase === 'review') { t.draft = t.answer; t.answer = ''; t.steps.push({ kind: 'phase', text: 'Reviewing the draft: re-checking every claim against the evidence and the sources' }); }
+      else t.steps.push({ kind: 'phase', text: e.reason || 'The review pass was skipped.' });
+      break;
+    case 'refusal': t.status = 'refused'; t.error = e.reason; break;
+    case 'error': t.status = 'error'; t.error = e.reason; break;
+    case 'usage': t.spent = e; break;
+    case 'unverified': t.unverified = e.links; break;
+    case 'planner': t.onPlanner?.(e.item); (t.added ||= []).push(e.item.trait); break;  // a trait added to the couple planner
+    case 'figure': (t.figs ||= []).push({ n: e.n, ...e.figure }); break;
+    case 'job':  // this question's id, to go on with it if it stops; going on, it writes its answer anew
+      t.job = e.id;
+      if (e.resumed) {
+        Object.assign(t, { answer: '', live: '', stop: null, unverified: null });
+        t.steps.push({ kind: 'phase', text: 'Went on from where it stopped, with everything it had found' });
+      }
+      break;
+    case 'done': t.meta = e; if (t.status === 'running') t.status = 'done'; break;
+  }
+}
+
+// go on with a question that stopped (an error, a lost connection, Stop): Mendel kept its transcript for an hour
+function resumeAnswer(conv, i) {
+  const c = S[conv], t = c?.turns[i];
+  if (!t?.job || c.running || !aiAgreed(t.who.split(','), () => resumeAnswer(conv, i))) return;
+  streamAnswer(conv, t, { resume: t.job, provider: S.aiStatus?.provider, ...t.consents() });
+}
+
+const FIG_MARK = /^[ \t]*\{\{figure (\d+)\}\}[ \t]*$/gm;
+// copy an answer as formatted text for notes, emails or documents, with its Markdown as the plain text
+function copyAnswer(a) {
+  const done = () => toast('Answer copied'), failed = () => toast('Could not copy the answer');
+  const html = md(a.replace(FIG_MARK, '')).replace(/\{\{figure (\d+)\}\}/g, 'Figure $1'), blob = (s, type) => new Blob([s], { type });
+  try {  // created and written in the click itself: Safari allows the clipboard only there
+    (window.ClipboardItem ? navigator.clipboard.write([new ClipboardItem({ 'text/html': blob(html, 'text/html'), 'text/plain': blob(a, 'text/plain') })])
+      : navigator.clipboard.writeText(a)).then(done, failed);
+  } catch { failed(); }
+}
+
+// ------------------------------------------------------------------ the conversation on screen
+
+// a {{figure N}} inside a sentence becomes a link that scrolls to the figure (not a #hash: that is the page's route)
+const figureRefs = (html, conv, i) => html.replace(/\{\{figure (\d+)\}\}/g, (m, n) => `<a href="#" data-fig-ref="fig-${conv}-${i}-${n}">Figure ${n}</a>`);
+const toFigure = e => {
+  const a = e.target.closest('[data-fig-ref]');
+  if (a) { e.preventDefault(); document.getElementById(a.dataset.figRef)?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+};
+// the answer as runs of Markdown and the figures it places on lines of their own ({{figure N}}); ids: those placed
+function placeFigures(src, figs, conv, i) {
+  const ids = new Set(), chunks = [];
+  let html = '';
+  for (const b of mdBlocks(String(src || '').replace(FIG_MARK, '\n\n{{figure $1}}\n\n'))) {
+    const n = b.match(/^<p>\{\{figure (\d+)\}\}<\/p>$/)?.[1], f = n && figs.find(x => x.n === +n);
+    if (n && (!f || ids.has(f.n))) continue;  // not drawn (yet), or placed already
+    if (!f) { html += b; continue; }
+    if (html) chunks.push({ html: figureRefs(html, conv, i) });
+    html = '';
+    ids.add(f.n);
+    chunks.push({ fig: f });
+  }
+  if (html) chunks.push({ html: figureRefs(html, conv, i) });
+  return { chunks, ids };
+}
+// while it streams, the cursor sits at the end of the text: inside the last paragraph, item or code block
+const caret = h => h.replace(/(?:<\/(?:p|li|ul|ol|h[34]|blockquote|code|pre)>)*$/, '<span class="caret" aria-hidden="true"></span>$&');
+const Caret = () => <span className="caret" aria-hidden="true" />;
+
+export function Thread({ conv }) {
+  useApp(conv);
+  return <div id={`${conv}-thread`}>{S[conv].turns.map((t, i) => <Turn key={i} t={t} i={i} conv={conv} rev={t.rev} st={S.aiStatus} />)}</div>;
+}
+
+// one question and its answer; it re-renders when the stream repaints it (rev)
+const Turn = memo(function Turn({ t, i, conv, st }) {
+  const log = useRef(), tail = useRef(true), drawn = useRef({});
+  // the steps log keeps following the newest step, unless the reader scrolled back in it
+  useLayoutEffect(() => { if (log.current && tail.current) log.current.scrollTop = log.current.scrollHeight; });
+  // sections the reader opened or closed stay that way (a toggle event that only follows what was drawn is not theirs)
+  const open = (k, dflt) => (drawn.current[k] = (t.ui && k in t.ui) ? t.ui[k] : dflt);
+  const keep = k => e => { if (e.currentTarget.open !== drawn.current[k]) (t.ui ||= {})[k] = e.currentTarget.open; };
+  const icon = s => s.kind === 'tool' ? (!s.done ? <span className="spin" /> : s.error ? '!' : '✓') : s.kind === 'web' ? '↗' : s.kind === 'phase' ? '↻' : '·';
+  const tools = t.steps.filter(s => s.kind === 'tool').length, web = t.steps.filter(s => s.kind === 'web').length;
+  const running = t.status === 'running', body = t.answer || t.live, streaming = !t.answer;
+  const { chunks, ids } = placeFigures(body, t.figs || [], conv, i), rest = (t.figs || []).filter(f => !ids.has(f.n));
+  const m = t.meta || {}, u = m.usage || {}, pv = st?.providers?.[m.provider] || {};
+  const cost = m.usage ? [(pv.models || []).find(x => x.id === m.model)?.label || m.model, (st?.depths || []).find(d => d.id === m.depth)?.label,
+    `${Math.floor(m.seconds / 60)}:${String(m.seconds % 60).padStart(2, '0')} min`, `${m.tools} genome look-up${m.tools === 1 ? '' : 's'}`,
+    u.searches ? `${u.searches} web search${u.searches === 1 ? '' : 'es'}` : '',
+    m.priced ? `≈ $${(u.cost || 0).toFixed(2)}` : `${((u.input || 0) + (u.cache_read || 0) + (u.cache_write || 0)).toLocaleString()} tokens in, ${(u.output || 0).toLocaleString()} out`,
+    m.fallback ? 'answered by a fallback model after a refusal' : ''].filter(Boolean).join(' · ') : '';
+  // sources: the answer's own links, Claude's search citations, and the pages and papers it read
+  const linked = [...(t.answer || '').matchAll(/\[([^\]]+)\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\)/g)].filter(x => !/^\d+$/.test(x[1])).map(x => ({ title: x[1], url: x[2] }));
+  const refs = [...new Map([...linked, ...t.cites.values(), ...t.reads].map(x => [x.url, x])).values()].filter(x => /^https?:\/\//i.test(x.url));
+  const un = t.unverified || [], one = un.length === 1, copy = t.answer && !running;
+  const fig = f => <Figure key={f.n} f={f} id={`fig-${conv}-${i}-${f.n}`} />;
+  return <div className="card ask-turn" id={`${conv}-turn-${i}`}>
+    <div className="ask-q">{t.q}</div>
+    {t.mode === 'exploratory' && <p className="small"><Badge kind="warn">✦ Exploratory: hypotheses beyond the literature, tested on the genomes</Badge></p>}
+    {t.steps.length ? <details className="steps" open={open('steps', running)} onToggle={keep('steps')}>
+      <summary>{running ? <><span className="spin" /> Working</> : 'What the AI checked'} · {tools} genome look-up{tools === 1 ? '' : 's'}{web ? ` · ${web} web step${web === 1 ? '' : 's'}` : ''}{running && t.spent?.priced ? ` · ≈ $${t.spent.cost.toFixed(2)} so far` : ''}</summary>
+      <ol ref={log} onScroll={e => { const l = e.currentTarget; tail.current = l.scrollTop + l.clientHeight > l.scrollHeight - 12; }}>
+        {t.steps.filter(s => s.text).map((s, k) => <li key={k} className={`${s.kind}${s.error ? ' err' : ''}`}><span className="ico">{icon(s)}</span>
+          <span>{s.kind === 'note' ? clip(s.text, 400) : s.text}{s.detail && <small className="muted"> — {clip(s.detail, 180)}</small>}</span></li>)}</ol></details>
+      : running ? <p className="muted"><span className="spin" /> Thinking…</p> : null}
+    {t.draft && <details open={open('draft', false)} onToggle={keep('draft')}><summary>Draft before the review</summary>
+      <div className="answer" onClick={toFigure} dangerouslySetInnerHTML={{ __html: figureRefs(md(t.draft), conv, i) }} /></details>}
+    {t.added?.length > 0 && <p className="callout good small">Added to the planner: {t.added.join(', ')}</p>}
+    {body && <div className="answer" onClick={toFigure}>
+      {chunks.map((c, k) => c.fig ? fig(c.fig) : <div key={`h${k}`} className="md" dangerouslySetInnerHTML={{ __html: streaming && k === chunks.length - 1 ? caret(c.html) : c.html }} />)}
+      {streaming && (!chunks.length || chunks.at(-1).fig) && <Caret />}</div>}
+    {rest.length > 0 && <div className="figs">{body && <h3>{ids.size ? 'More figures' : 'Figures'}</h3>}{rest.map(fig)}</div>}
+    {running && <div className="row turn-foot"><button type="button" className="btn ghost small" onClick={() => S[conv].running?.abort()}>Stop</button></div>}
+    {t.stop === 'max_tokens' && <div className="callout warn">The answer reached the length limit and may be cut off.</div>}
+    {t.stop === 'turn_limit' && <div className="callout warn">The AI used all its steps for this depth before finishing; the answer may be incomplete.</div>}
+    {t.error && <div className={`callout ${t.status === 'refused' ? 'warn' : 'bad'}`}>{t.error}</div>}
+    {t.status === 'stopped' && <div className="callout warn">Stopped.</div>}
+    {t.job && (t.status === 'error' || t.status === 'stopped') && <div className="row resume">
+      <button type="button" className="btn small" onClick={() => resumeAnswer(conv, i)}>Continue where it stopped</button>
+      <span className="muted small">It keeps everything it found and checked so far, and the rest of its budget.</span></div>}
+    {un.length > 0 && <div className="callout warn">{one ? 'This link was' : 'These links were'} not retrieved while writing the answer, so the AI may have cited {one ? 'it' : 'them'} from memory.
+      Check before relying on {one ? 'it' : 'them'}: {un.map((x, k) => <span key={k}>{k > 0 && ', '}<Ext href={x}>{clip(x, 70)}</Ext></span>)}</div>}
+    {refs.length > 0 && <details open={open('refs', false)} onToggle={keep('refs')}><summary>Sources the AI cited or read ({refs.length})</summary>
+      <ol className="refs">{refs.map(x => <li key={x.url}><Ext href={x.url}>{x.title || x.url}</Ext></li>)}</ol></details>}
+    {(copy || cost) && <div className="row turn-foot">{copy && <button type="button" className="btn ghost small" onClick={() => copyAnswer(t.answer)}>Copy answer</button>}
+      <span className="muted small">{cost}</span></div>}
+    {t.status === 'done' && <p className="footnote">{t.mode === 'exploratory' ? 'An exploratory answer: its hypotheses go beyond established science, and tests on one genome or one family have little power. Treat them as ideas to check, not findings. ' : ''}
+      AI answers can be wrong. Check the evidence above, and confirm anything health-related with a clinician or genetic counsellor.</p>}
+  </div>;
+});

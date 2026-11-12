@@ -4,13 +4,14 @@
 
 ## How it was tested
 
-<!-- The commands you ran, e.g. python3 -m unittest, ruff check ., node --check web/app.js, and any self-checks you
+<!-- The commands you ran, e.g. python3 -m unittest, ruff check ., npm run build --prefix web, and any self-checks you
 ran on the demo couple or your own genomes (say which; never paste their output when it comes from real genomes). -->
 
 ## Checklist
 
 - [ ] The change does one thing; larger changes were discussed in an issue first.
-- [ ] `python3 -m unittest`, `ruff check .`, `node --check web/app.js` and `node tests/md_check.js` pass.
+- [ ] `python3 -m unittest`, `ruff check .` and `node tests/md_check.mjs` pass, and `npm run build` in `web/` leaves the
+      committed `web/dist` unchanged.
 - [ ] Tests were added or updated, or I explained above why not.
 - [ ] The README, `docs/` and `CHANGELOG.md` (Unreleased) are updated where behaviour changed.
 - [ ] No new runtime dependencies, and no new network calls unless they are opt-in and documented.

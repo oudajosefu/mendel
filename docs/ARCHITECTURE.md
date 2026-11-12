@@ -51,7 +51,9 @@ mendel/
   stats.py       Ask AI's exploratory mode: exact and large-sample tests and their charts, standard library only
   server.py      ThreadingHTTPServer on 127.0.0.1, JSON API, static files, uploads
   api.py         feature routes (imports modules lazily)
-web/             index.html, app.js, style.css (no framework, no build step)
+web/             the UI: React in src/ (App.jsx: shell and routes; pages/; access.jsx: opt-ins; ai.jsx: Ask AI's
+                 conversations; figures.jsx; md.js; store.js: the state outside React), built by Vite into dist/
+                 (committed, so running Mendel needs no Node.js; served by server.py)
 data/            personal: genomes/<id>/{meta.json,input.vcf.gz,variants.vcf.gz,sv.vcf.gz,cnv.vcf.gz,results/*.json},
                  settings.json (the app's settings, core.settings(); Ask AI's keys stay in ai/settings.json)
 resources/       downloaded: ref/GRCh38.fa.gz, ensembl/*.gff3.gz, clinvar/, kb.sqlite, tools/
@@ -181,7 +183,7 @@ calls in paralogous sequence or indels in repeats, and the study (author, year, 
 Consent is enforced server-side on every tool result: the client sends, per person, `ai` plus the sections the viewer
 unlocked (`health`, `apoe`, `prs`, `roh`) and the shared `family`/`couple` decisions. The UI keeps these in the browser
 (`consent:<id>:<section>`, `consent:all:family|couple`, `consent:<father>+<mother>:<section>` for a couple, Ask AI's
-`consent:<id>:ai:<provider>`); the top bar's Access menu (`renderAccess` in `web/app.js`) lists and changes all of them.
+`consent:<id>:ai:<provider>`); the top bar's Access menu (`web/src/access.jsx`) lists and changes all of them.
 Every agreement, Ask AI's included, is asked in that menu (`askUnlock`), never with `window.confirm()`, which embedded
 browsers dismiss unseen. Sections pass an allowlist (`KEEP`:
 no export-only tables, no relatives' ids; parental origin needs `family`). `redact()` drops items flagged `sensitive`
@@ -234,7 +236,7 @@ Hardy-Weinberg expectation from the study's allele frequencies, weighted and cou
 of numbers from the look-ups, checked by `stats.ai_figure`). A tool result's `_figures` go to the page as numbered
 `figure` events (`{n, figure: {kind: bar|xy|strip|forest, title, caption, series: [{name, style, points: [{x, y, lo, hi,
 label, hl, obs}]}], refs, by: mendel|ai}}`) and only their numbers to the model, which places one with a `{{figure N}}`
-line (`web/app.js` `figureCard`). The `Toolbox` runs only the tools the question offers (`job.tools`), so planner and
+line (`Figure` in `web/src/figures.jsx`). The `Toolbox` runs only the tools the question offers (`job.tools`), so planner and
 exploratory tools stay with their modes; the planner answers in the evidence mode.
 
 Planner mode (`planner: true`, from the couple planner's floating panel) needs the couple consent and exactly the two

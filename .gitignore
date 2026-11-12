@@ -4,6 +4,8 @@
 /resources/
 # Claude Code / desktop app files are per machine (e.g. the preview launcher names this folder's path)
 /.claude/
+# the web UI's build tools (npm ci in web/)
+/web/node_modules/
 __pycache__/
 *.pyc
 .DS_Store

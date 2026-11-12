@@ -38,6 +38,9 @@ All notable changes to Mendel are recorded here. The format follows
   What the AI checked scrolls in a box of its own that follows the newest step, instead of pushing the answer down by
   hundreds of lines at Thorough and Expert depth. A link that opens Ask AI with a question puts the cursor in the
   question box. The couple planner's panel works the same way.
+- The web UI is now written in React 19 (`web/src`), so that it is easier to change and extend. It looks and works as
+  before. Vite builds it into `web/dist`, which the repository carries, so running Mendel still needs only Python;
+  changing the UI needs Node.js (see CONTRIBUTING.md), and CI checks that `web/dist` matches its source.
 
 ### Fixed
 
@@ -48,12 +51,14 @@ All notable changes to Mendel are recorded here. The format follows
   app's browser pane: the agreement now appears in the page, in the Access menu, instead of a browser dialog.
 - The Ask AI page keeps its Stop button while an answer is streaming when the page is redrawn (for example after an
   unlock), and preselects the person shown in the header when none was chosen yet.
+- An "Ask AI about this" link cut its question short at an `&` (as in a condition named "… & …") and turned a `+` into
+  a space; the whole question now arrives in the question box.
 - Pages opened at `localhost` or `[::1]` now move to `127.0.0.1`. The browser keeps opt-ins and settings per address,
   so unlocks made at one address were missing at the other, and Ask AI then saw sections as locked.
 - Ask AI answers show Markdown the way models write it: points nest under their item by indentation, numbered lists
   keep counting across blank lines and sub-points instead of starting again at 1, bold works around a star allele
   (`**CYP2C19*2**`), and quotes, code blocks, smaller headings, rules, table column alignment and line breaks show as
-  such instead of as raw symbols. `node tests/md_check.js` checks the renderer, in CI too.
+  such instead of as raw symbols. `node tests/md_check.mjs` checks the renderer, in CI too.
 
 ## [0.1.0] - 2026-11-04
 

@@ -15,7 +15,7 @@ from urllib.parse import parse_qs, unquote
 
 from . import core
 
-WEB = core.ROOT / 'web'
+WEB = core.ROOT / 'web' / 'dist'  # the UI, built from web/src and committed: running Mendel needs no Node.js
 ROUTES = []
 HOST = re.compile(r'(127\.0\.0\.1|localhost|\[::1\])(:\d{1,5})?')  # DNS-rebinding guard: loopback names only
 GENOME_PARAMS = ('a', 'b', 'genome')  # query parameters naming a genome; feature modules build file paths from them
