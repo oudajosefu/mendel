@@ -16,6 +16,9 @@ All notable changes to Mendel are recorded here. The format follows
   both strands, consequence classes, call quality and known pathogenic records. Each chromosome can also be shown as
   the two sister chromatids it becomes before a cell divides. The view opens from a small chromosome button beside
   genes and variants throughout Mendel, and locked sections stay hidden in it, with the same agreement to unlock them.
+- Ask AI answers show **where they are in the genome**: a map of the chromosomes with the genes and variants the
+  answer names, each of which opens the chromosome view at that place, and the first mention of each in the text is a
+  link to it.
 - An **Access** menu in the top bar shows every opt-in from any page: for each genome (Ask AI, health findings, APOE,
   polygenic scores, homozygosity), between genomes (family comparisons, the couple planner) and for couples, with what
   Ask AI cannot read for the genomes it uses. Any of them can be changed there, or all at once with Accept all; unlocking

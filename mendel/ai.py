@@ -17,7 +17,8 @@ with Mendel's statistical tests (mendel/stats.py, EXPLORE_TOOLS) and adds charts
 A provider module has ID, LABEL, status(cfg), configure(cfg, body) -> (cfg, note), reason(error) and run(job, emit).
 POST /api/ai/ask streams NDJSON events: job (its id), phase, note, text, cite, turn, tool, tool_done, web, sources,
 usage, refusal, error, unverified (the answer's links that nothing retrieved while answering), figure (a chart for the
-answer), ping (a heartbeat in silences), done. A question that stops before its answer (an error, a dropped connection,
+answer), loci (where the genes and variants of a tool result sit, for the page's chromosome view), ping (a heartbeat in
+silences), done. A question that stops before its answer (an error, a dropped connection,
 Stop) is kept in memory for an hour, transcript and tool results included, and POST {resume: id} goes on from its last
 completed step (resume()); a provider keeps its loop's state in job.saved for this.
 """
@@ -216,6 +217,7 @@ SYSTEM = """You are the genomics assistant in Mendel, open-source software that 
 - Health-relevant findings are not a diagnosis: they need confirmation by an accredited clinical laboratory and a conversation with a doctor or genetic counsellor. Never advise starting, stopping or changing a medication; pharmacogenomic results are for discussion with a prescriber or pharmacist.
 - For couples, give chances per pregnancy, cover a partner with one and with two disease-causing copies where it matters, explain carriers versus affected children, never say a condition cannot be passed on, and say that probabilities are not predictions for any one child. Never present traits or polygenic scores as a reason to choose between embryos.
 - Describe ancestry as genetic similarity to present-day reference groups, not as where someone's ancestors lived. Keep classification criteria apart from diagnostic criteria, and when you paraphrase a guideline's recommendation, keep its conditions.
+- Write human gene symbols in italics (*CFTR*), as is the convention, and name a variant by its rsID where it has one (otherwise by its GRCh38 position, such as 7:117559590): Mendel links each of them to its place on the chromosome, down to the DNA letters.
 - Match the length to the depth given with the question: its word counts are limits. Do not describe your process or name your tools."""
 
 REVIEW = """[Mendel review step] Before your answer is shown, review it as an independent expert reviewer would:
@@ -491,6 +493,14 @@ class Toolbox:
         card = out.pop('_planner', None) if isinstance(out, dict) else None  # for the page, not the model
         if card:  # links in the model's explanation that nothing it retrieved returned
             self.job.emit({'type': 'planner', 'item': card | {'unverified': unverified(card['why'], self.job.seen)}})
+        places = []  # where what it found sits, for the page's chromosome view (the model already has the result)
+        if not err and isinstance(out, dict):
+            try:
+                places = loci(out)
+            except Exception:  # the map is an extra: a result it cannot place still goes to the model
+                traceback.print_exc()
+        if places:
+            self.job.emit({'type': 'loci', 'items': places})
         figs = out.pop('_figures', None) if isinstance(out, dict) else None  # charts: drawn on the page, not sent
         for f in figs or ():
             self.job.figures += 1
@@ -510,6 +520,61 @@ class Toolbox:
                                       for p in papers[:20]]} if papers else {})})
         left = d['tools'] - self.used
         return text + f'\n[budget: {left} Mendel tool call{"s" if left != 1 else ""} left]', err
+
+
+MAX_LOCI = 300  # places one tool result may name on the page
+GRCH38 = re.compile(r'(\d{1,2}|X|Y|MT):(\d+)(?::[ACGT]+:[ACGT]+)?')
+
+
+def loci(out):
+    """Where the genes and variants named in a tool result sit: [{label, kind: 'gene' | 'variant', chrom, start, end,
+    band, gene}], for the page to link an answer to its chromosome view. A variant is listed under its rsID (else its
+    position) and under its protein change; a gene by its symbol, placed with the knowledge base. Only what the result
+    itself holds, so nothing the viewer has not unlocked."""
+    from . import chromosomes
+    sites, genes = {}, {}
+
+    def site(c, p, v):
+        if c in core.CHROMS and len(sites) < MAX_LOCI:
+            end = p + len(v.get('ref') or 'N') - 1 if isinstance(v.get('ref'), str) else p
+            gene = v.get('gene') if isinstance(v.get('gene'), str) else None
+            names = [v.get('rsid') if isinstance(v.get('rsid'), str) and v['rsid'].startswith('rs') else f'{c}:{p}']
+            if isinstance(v.get('hgvs_p'), str) and v['hgvs_p'].startswith('p.') and gene:
+                names.append(v['hgvs_p'])
+            for name in names:
+                sites.setdefault(name, {'label': name, 'kind': 'variant', 'chrom': c, 'start': p, 'end': end,
+                                        'band': chromosomes.band(c, p), 'gene': gene})
+
+    def walk(x):
+        if isinstance(x, list):
+            for v in x:
+                walk(v)
+        elif isinstance(x, dict):
+            c, p = x.get('chrom'), x.get('pos')
+            if isinstance(c, str) and isinstance(p, int) and not isinstance(p, bool):
+                site(c, p, x)
+            m = GRCH38.fullmatch(x['grch38']) if isinstance(x.get('grch38'), str) else None
+            if m:  # a looked-up site, named as it was asked for
+                rs = x.get('variant') if isinstance(x.get('variant'), str) and re.fullmatch(r'rs\d+', x['variant']) else None
+                site(m.group(1), int(m.group(2)), {'rsid': rs})
+            for k in ('gene', 'symbol'):
+                if isinstance(x.get(k), str) and re.fullmatch(r'[A-Za-z0-9][\w.-]{0,24}', x[k]):
+                    genes.setdefault(x[k], x if k == 'symbol' else None)
+            for g in x['genes'] if isinstance(x.get('genes'), list) else ():
+                if isinstance(g, str):
+                    genes.setdefault(g, None)
+            for v in x.values():
+                walk(v)
+
+    walk(out)
+    found, where = [], chromosomes._gene_spans(list(genes)[:MAX_LOCI])
+    for sym, own in genes.items():
+        c, s, e = (own['chrom'], own['start'], own['end']) if own and all(
+            isinstance(own.get(k), t) for k, t in (('chrom', str), ('start', int), ('end', int))) else (where.get(sym) or [(None, 0, 0)])[0]
+        if c in core.CHROMS:
+            found.append({'label': sym, 'kind': 'gene', 'chrom': c, 'start': s, 'end': e, 'band': chromosomes.band(c, s),
+                          'gene': sym})
+    return found + list(sites.values())
 
 
 def _no_paths(text):

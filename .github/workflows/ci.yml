@@ -39,7 +39,7 @@ jobs:
             echo "::error::web/dist is out of date: run npm run build in web/ and commit the result"
             exit 1
           fi
-      - name: Check Ask AI's Markdown renderer
+      - name: Check Ask AI's Markdown renderer and its links to the chromosome view
         run: node tests/md_check.mjs
 
   test:

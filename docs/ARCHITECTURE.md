@@ -53,9 +53,9 @@ mendel/
   server.py      ThreadingHTTPServer on 127.0.0.1, JSON API, static files, uploads
   api.py         feature routes (imports modules lazily)
 web/             the UI: React in src/ (App.jsx: shell and routes; pages/; access.jsx: opt-ins; ai.jsx: Ask AI's
-                 conversations; figures.jsx; chromosomes.jsx, viewer.jsx, viewer-detail.jsx: the chromosome view; md.js;
-                 store.js: the state outside React), built by Vite into dist/ (committed, so running Mendel needs no
-                 Node.js; served by server.py)
+                 conversations; figures.jsx; chromosomes.jsx, viewer.jsx, viewer-detail.jsx: the chromosome view;
+                 places.js: the genes and variants an answer names; md.js; store.js: the state outside React), built by
+                 Vite into dist/ (committed, so running Mendel needs no Node.js; served by server.py)
 data/            personal: genomes/<id>/{meta.json,input.vcf.gz,variants.vcf.gz,sv.vcf.gz,cnv.vcf.gz,results/*.json},
                  settings.json (the app's settings, core.settings(); Ask AI's keys stay in ai/settings.json)
 resources/       downloaded: ref/GRCh38.fa.gz, ensembl/*.gff3.gz, clinvar/, kb.sqlite, tools/
@@ -172,9 +172,10 @@ each question.
 shared parts (the bands, the drawing of a chromosome and of the karyogram, and `Chip`, the button that names a place),
 `viewer.jsx` the viewer and `viewer-detail.jsx` what it says in words and the DNA letters. A viewer's state (the stretch
 in view, what is loaded and selected) lives in a controller outside React, as the store does: a drag changes it many
-times a second, and only the tracks follow every frame. It is drawn in two places: the Chromosomes page
-(`pages/chromosomes.jsx`: `#/chromosomes`, and `#/region`, which it replaced) and a quick look that opens over any page
-(`QuickLook`, a modal `<dialog>`: any element with `data-cv="<target>"` opens it, and `Chip` makes one).
+times a second, and only the tracks follow every frame. It is drawn in three places: the Chromosomes page
+(`pages/chromosomes.jsx`: `#/chromosomes`, and `#/region`, which it replaced), a quick look that opens over any page
+(`QuickLook`, a modal `<dialog>`: any element with `data-cv="<target>"` opens it, and `Chip` makes one), and the map
+under an Ask AI answer (`AnswerMap`).
 
 * **Bands.** `data/cytobands.json`: the 862 bands of chromosomes 1-22, X and Y (NCBI's ISCN 850-band ideogram as in
   UCSC's hg38 `cytoBand` table), 1-based inclusive; the last band of a chromosome ends at its length.
@@ -258,7 +259,11 @@ re-checks these rules against the genomes on the machine.
 `POST /api/ai/ask` validates everything before streaming (errors are a normal 400), then streams NDJSON: `tool` /
 `tool_done` (progress), `note` (progress notes or reasoning summaries), `web` and `sources` (Claude's web search/fetch),
 `text` and `cite`, `turn` (`tools` = the text so far was interim, `final` = it is the answer), `phase` (review),
-`refusal`, `error`, `unverified`, `planner`, `figure` and `done` (usage, cost when priced, model, fallback). `unverified` lists the answer's
+`refusal`, `error`, `unverified`, `planner`, `figure`, `loci` and `done` (usage, cost when priced, model, fallback). `loci`
+lists where the genes and variants of a tool result sit (`ai.loci`: sites with their rsID or position and protein change,
+gene symbols placed with the knowledge base), taken from the result the model itself received, so nothing a locked
+section holds; the page links the answer's first mention of each to the chromosome view and maps them under the answer
+(`linkAnswer` in `web/src/places.js`, `AnswerMap`), and asks `/chromosomes/locate` about italic gene symbols and rsIDs the answer adds. `unverified` lists the answer's
 links that no tool result, search or page read returned while answering (compared by PMID, PMCID, DOI or URL), so the
 page can flag a source the model may have recalled rather than retrieved. The stream starts with a `job` event (the question's id) and carries a `ping`
 after `HEARTBEAT` seconds of silence (long thinking, slow look-ups and retries), since browsers and networks drop a quiet

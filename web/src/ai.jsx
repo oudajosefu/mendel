@@ -2,13 +2,16 @@
 // (their own Claude API key, or any OpenAI-compatible provider) looks evidence up through Mendel's tools; only what it
 // looks up is sent, only for the people the viewer included (each with an AI consent), and sections the viewer has not
 // unlocked stay withheld (enforced by the server, mendel/ai.py). A question streams in as NDJSON events, kept on the
-// turn object; each turn shows what the AI checked, its answer with figures, and its sources.
+// turn object; each turn shows what the AI checked, its answer with figures, where the genes and variants it names are on
+// the chromosomes, and its sources.
 import { memo, useLayoutEffect, useRef } from 'react';
 import { aiAgreed } from './access.jsx';
+import { AnswerMap, resolvePlaces } from './chromosomes.jsx';
 import { Figure } from './figures.jsx';
 import { md, mdBlocks } from './md.js';
+import { linkAnswer } from './places.js';
 import { S, aiWhere, emit, store, toast, useApp } from './store.js';
-import { Badge, Ext } from './ui.jsx';
+import { Badge, Boundary, Ext } from './ui.jsx';
 import { clip } from './util.js';
 
 export const newTurn = (q, who) => ({ q, who: who.join(), where: aiWhere(), steps: [], live: '', answer: '', draft: '', reads: [], cites: new Map(),
@@ -78,6 +81,7 @@ export async function streamAnswer(conv, t, body) {
   c.running = null;
   cancelAnimationFrame(frame);
   paint();
+  if (await resolvePlaces(t)) paint();  // the genes and variants the answer names beyond what the AI looked up
 }
 
 function onEvent(t, e) {
@@ -118,6 +122,11 @@ function onEvent(t, e) {
     case 'unverified': t.unverified = e.links; break;
     case 'planner': t.onPlanner?.(e.item); (t.added ||= []).push(e.item.trait); break;  // a trait added to the couple planner
     case 'figure': (t.figs ||= []).push({ n: e.n, ...e.figure }); break;
+    case 'loci': {  // where the genes and variants of a look-up are, for the links and the map of the answer
+      const have = new Set((t.loci ||= []).map(x => x.label));
+      for (const x of e.items) if (!have.has(x.label)) { have.add(x.label); t.loci.push(x); }
+      break;
+    }
     case 'job':  // this question's id, to go on with it if it stops; going on, it writes its answer anew
       t.job = e.id;
       if (e.resumed) {
@@ -203,6 +212,10 @@ const Turn = memo(function Turn({ t, i, conv, st }) {
   const refs = [...new Map([...linked, ...t.cites.values(), ...t.reads].map(x => [x.url, x])).values()].filter(x => /^https?:\/\//i.test(x.url));
   const un = t.unverified || [], one = un.length === 1, copy = t.answer && !running;
   const fig = f => <Figure key={f.n} f={f} id={`fig-${conv}-${i}-${f.n}`} />;
+  // the first mention of each gene and variant opens it on its chromosome; the map lists the same places (said). They
+  // are extras: a fault in them leaves the answer as it is
+  const said = new Set(), who = t.who.split(',')[0], link = h => { try { return linkAnswer(h, t.loci, who, said); } catch { return h; } };
+  const runs = chunks.map(c => c.fig ? c : { html: link(c.html) });
   return <div className="card ask-turn" id={`${conv}-turn-${i}`}>
     <div className="ask-q">{t.q}</div>
     {t.mode === 'exploratory' && <p className="small"><Badge kind="warn">✦ Exploratory: hypotheses beyond the literature, tested on the genomes</Badge></p>}
@@ -216,8 +229,9 @@ const Turn = memo(function Turn({ t, i, conv, st }) {
       <div className="answer" onClick={toFigure} dangerouslySetInnerHTML={{ __html: figureRefs(md(t.draft), conv, i) }} /></details>}
     {t.added?.length > 0 && <p className="callout good small">Added to the planner: {t.added.join(', ')}</p>}
     {body && <div className="answer" onClick={toFigure}>
-      {chunks.map((c, k) => c.fig ? fig(c.fig) : <div key={`h${k}`} className="md" dangerouslySetInnerHTML={{ __html: streaming && k === chunks.length - 1 ? caret(c.html) : c.html }} />)}
-      {streaming && (!chunks.length || chunks.at(-1).fig) && <Caret />}</div>}
+      {runs.map((c, k) => c.fig ? fig(c.fig) : <div key={`h${k}`} className="md" dangerouslySetInnerHTML={{ __html: streaming && k === runs.length - 1 ? caret(c.html) : c.html }} />)}
+      {streaming && (!runs.length || runs.at(-1).fig) && <Caret />}</div>}
+    {t.answer && !running && <Boundary quiet><AnswerMap loci={t.loci} said={said} who={who} open={open('map', true)} onToggle={keep('map')} /></Boundary>}
     {rest.length > 0 && <div className="figs">{body && <h3>{ids.size ? 'More figures' : 'Figures'}</h3>}{rest.map(fig)}</div>}
     {running && <div className="row turn-foot"><button type="button" className="btn ghost small" onClick={() => S[conv].running?.abort()}>Stop</button></div>}
     {t.stop === 'max_tokens' && <div className="callout warn">The answer reached the length limit and may be cut off.</div>}

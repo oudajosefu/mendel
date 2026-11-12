@@ -925,7 +925,7 @@ The 23andMe-format file vs the WGS after liftover (expect near-perfect concordan
 15. Counselling resources and counsellor directories outside the US and Canada, including in Arabic.
 
 ## 13. Chromosome view: research and design
-*Added 2026-11-12. Three research sweeps (genome-browser conventions; ideograms, chromosome copies and chromatids; explaining a genome to lay readers, and accessibility) read the documentation and public source code of the tools named below and the literature cited. Numbers taken from source code are the defaults on each project's main branch that day. No user testing has been done yet (§13.11).*
+*Added 2026-11-12. Three research sweeps (genome-browser conventions; ideograms, chromosome copies and chromatids; explaining a genome to lay readers, and accessibility) read the documentation and public source code of the tools named below and the literature cited. Numbers taken from source code are the defaults on each project's main branch that day. No user testing has been done yet (§13.12).*
 
 **What was asked for.** A view of the genome as chromosomes that magnifies: any chromosome, any part of it, either copy of it, down to a window of DNA letters of a chosen size, shown professionally or in plain words, and reachable from wherever Mendel names a gene or a variant, Ask AI's answers included.
 
@@ -1001,11 +1001,15 @@ Special cases: a male's X and Y are single copies outside the pseudo-autosomal r
 ### 13.10 Accessibility
 The drawings are groups with labelled, focusable marks, not `role="img"`, which hides interactive children [344]; marks take focus only while there are few of them, as Chartability advises against one tab stop per mark, and every variant in view is in a table under the drawing [344][347]. Targets are at least 24 px except dense data marks (WCAG 2.5.8) [345]. The quick look is a native modal `<dialog>`: the page behind it is inert, Esc closes it and focus returns to the control that opened it; focus lands on its heading, not its first button [346]. Because a modal dialog makes the rest of the page inert, an unlock is asked for inside the viewer rather than in the top bar's Access menu.
 
-### 13.11 Open
+### 13.11 In an Ask AI answer
+A lone coloured word reads as important, and linked unfamiliar words get re-read (press summary) [352], so only the first mention of a gene or variant is marked, with a dotted underline. The main launcher is a strip under the answer with a small map of the chromosomes: this layout is our own synthesis, and no study comparing it with inline links was found. Europe PMC's SciLite and Wikipedia's page previews are the precedents for tagging entities with a preview of where they lead [348][349]. Only names that resolve are linked, and the strip lists exactly the names linked in the text: the genes and variants in the tool results of that answer (`ai.loci`, taken from results already cut to what the viewer unlocked) and, for names the answer adds from the literature, rsIDs and symbols written in italics that the knowledge base knows. The model is asked to italicise gene symbols, which is also the convention; bold is not taken as the sign of a gene, since a bold FH or CAD is more often a condition than the gene of that name. A gene is linked only where its symbol is written as it is, capitals and all: *WAS* is a gene and "was" is not.
+
+### 13.12 Open
 * No one outside the project has used the view. Borrow §7.1's target (90% comprehension of each key limit) and test with at least three users of mixed skill [309].
 * The base palette and the stain colours are computed, not tested with colour-blind readers.
 * The agents could not verify: wheel behaviour in IGV desktop and NCBI's viewer; the conventional reading of `gvar`; whether ISCN's publisher claims rights over band names.
-* Not built: phase for a parent from their children; long-read or statistical phasing; other languages (§7.11).
+* A gene that an answer's look-ups returned is linked wherever its symbol is written in capitals, so a symbol that is also an abbreviation (AR, MAF, HR, CAD, FH) can be linked where the other sense was meant. If that proves common, link such a symbol only in italics whenever the answer italicises its genes.
+* Not built: phase for a parent from their children; long-read or statistical phasing; a docked, non-modal panel beside an answer on wide screens; other languages (§7.11).
 
 ## References
 Accessed or verified between 2026-10 and 2026-11-03 unless noted. Patent Gazette URLs (`weekNN`) are reused every year; cite them by volume and page.

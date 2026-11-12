@@ -7,6 +7,7 @@ import shutil
 import stat
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 from mendel import ai, core
 
@@ -118,6 +119,46 @@ class ToolboxTest(unittest.TestCase):
         self.assertNotIn('series', text)  # the chart's data are not sent back to the model
         text, err = box.call('run_statistical_test', {'test': 'binomial', 'hypothesis': 'h', 'successes': 9})
         self.assertTrue(err and 'needs trials' in text)
+
+
+class LociTest(unittest.TestCase):
+    RESULT = {'gene': {'symbol': 'CFTR', 'chrom': '7', 'start': 117287120, 'end': 117715971},
+              'person': {'listed_variants': [{'chrom': '7', 'pos': 117559590, 'ref': 'ATCT', 'alt': 'A', 'gene': 'CFTR',
+                                              'rsid': 'rs113993960', 'hgvs_p': 'p.Phe508del'}]},
+              'results': [{'variant': 'rs4988235', 'grch38': '2:135851076:G:A', 'genes': ['MCM6']},
+                          {'variant': '19:44908684', 'grch38': '19:44908684', 'genotypes': 'Withheld'}],
+              'note': 'see 7:117559590', 'items': [{'chrom': 'KI270728.1', 'pos': 5}, {'chrom': '1', 'pos': True}]}
+
+    def test_a_result_says_where_its_genes_and_variants_are(self):
+        places = {x['label']: x for x in ai.loci(self.RESULT)}
+        self.assertEqual(set(places), {'CFTR', 'rs113993960', 'p.Phe508del', 'rs4988235', '19:44908684'})
+        self.assertEqual(places['CFTR'], {'label': 'CFTR', 'kind': 'gene', 'chrom': '7', 'start': 117287120,
+                                          'end': 117715971, 'band': 'q31.2', 'gene': 'CFTR'})
+        self.assertEqual({k: places['rs113993960'][k] for k in ('kind', 'chrom', 'start', 'end', 'band', 'gene')},
+                         {'kind': 'variant', 'chrom': '7', 'start': 117559590, 'end': 117559593, 'band': 'q31.2', 'gene': 'CFTR'})
+        self.assertEqual(places['p.Phe508del']['start'], 117559590)  # the same place under its protein change
+        self.assertEqual((places['rs4988235']['chrom'], places['rs4988235']['start']), ('2', 135851076))
+
+    def call(self):
+        """-> (the text for the model, the places sent to the page) of one tool call that finds a variant."""
+        events = []
+        job = SimpleNamespace(depth=ai.DEPTHS['quick'], emit=events.append, seen=set(), figures=0, tools=ai.TOOLS,
+                              over_budget=lambda: False, scope=SimpleNamespace(name=str))
+        self.addCleanup(ai.HANDLERS.__setitem__, 'search_knowledge', ai.HANDLERS['search_knowledge'])
+        ai.HANDLERS['search_knowledge'] = lambda s, d, query: {'hits': [{'chrom': '7', 'pos': 117559590, 'rsid': 'rs113993960'}]}
+        text, err = ai.Toolbox(job).call('search_knowledge', {'query': 'x'})
+        self.assertFalse(err)
+        return text, [[x['label'] for x in e['items']] for e in events if e['type'] == 'loci']
+
+    def test_the_places_go_to_the_page_not_to_the_model(self):
+        text, places = self.call()
+        self.assertEqual(places, [['rs113993960']])
+        self.assertNotIn('loci', text)
+
+    def test_a_result_that_cannot_be_placed_still_reaches_the_model(self):  # the map is an extra to the answer
+        with mock.patch.object(ai, 'loci', side_effect=RuntimeError('no such table')), mock.patch('traceback.print_exc') as logged:
+            text, places = self.call()
+        self.assertEqual((places, 'rs113993960' in text, logged.called), ([], True, True))
 
 
 class OutboundTest(unittest.TestCase):

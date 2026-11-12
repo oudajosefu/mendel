@@ -116,5 +116,6 @@ export function Loaded({ s, children }) {
 export class Boundary extends Component {
   state = { error: null };
   static getDerivedStateFromError(error) { return { error }; }
-  render() { return this.state.error ? <Failed e={this.state.error} /> : this.props.children; }
+  // quiet: an extra that fails is left out, instead of the page saying that something went wrong
+  render() { return !this.state.error ? this.props.children : this.props.quiet ? null : <Failed e={this.state.error} />; }
 }

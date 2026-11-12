@@ -64,7 +64,7 @@ Run these before opening a pull request. CI runs the same on Linux and macOS.
 python3 -m unittest                                        # unit tests: no genomes or reference data needed
 ruff check .                                               # lint (CI uses ruff 0.11.2: uvx ruff@0.11.2 check .)
 npm run build --prefix web && git status -s web/dist      # the UI builds, and the committed web/dist is up to date
-node tests/md_check.mjs                                    # Ask AI's Markdown renderer on what models write
+node tests/md_check.mjs                                    # Ask AI's Markdown renderer and its chromosome links
 uv run --with anthropic python3 -B -m mendel.ai_claude     # Ask AI's loop against a scripted model, no API calls
 ```
 

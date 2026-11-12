@@ -1,8 +1,9 @@
 // The chromosome view's shared parts (mendel/chromosomes.py serves it): the bands, where a gene or variant is, the drawing
-// of a chromosome and of the whole karyogram, and the small button that opens a place in the quick look. The viewer that
-// zooms from a chromosome down to its DNA letters is in viewer.jsx.
+// of a chromosome and of the whole karyogram, the small button that opens a place in the quick look, and the map of the
+// places an Ask AI answer names. The viewer that zooms from a chromosome down to its DNA letters is in viewer.jsx.
 import { Fragment, useEffect, useId, useState } from 'react';
-import { api, emit, store } from './store.js';
+import { candidates, targetOf, whereOf } from './places.js';
+import { api, emit, nameOf, store } from './store.js';
 
 export const LETTERS = 12000, DETAIL = 400000, KNOWN = 3000000;  // how much a window carries, as in mendel/chromosomes.py
 export const MODULE = {  // where a mark comes from: [label, colour, page]
@@ -132,3 +133,36 @@ export const site = v => v && v.chrom && v.pos ? `${v.chrom}:${v.pos}${v.ref && 
 export const quick = { now: null, n: 0 };
 export function openChromosome(target, o = {}) { quick.now = { target, genome: o.genome, label: o.label, n: ++quick.n }; emit('cv'); }
 export function closeChromosome() { quick.now = null; emit('cv'); }
+
+// ------------------------------------------------------------------ Ask AI: where an answer's genes and variants are
+
+// The places an answer names, as a small map of the chromosomes with a button for each. said: the labels its text links
+// (linkAnswer in places.js), so the map and the links always agree; who: whose genome a place opens for.
+export function AnswerMap({ loci, said, who, ...details }) {
+  const cs = useChromosomes(), seen = new Set();
+  const list = (loci || []).filter(l => said.has(l.label) && !seen.has(l.label) && seen.add(l.label)).sort((a, b) => CHROMS.indexOf(a.chrom) - CHROMS.indexOf(b.chrom) || a.start - b.start);
+  if (!list.length || !cs) return null;
+  const by = {}, colour = l => l.kind === 'gene' ? 'var(--accent)' : 'var(--c2)';
+  for (const l of list) (by[l.chrom] ||= []).push(l);
+  const n = Object.keys(by).length;
+  return <details className="cv-amap" {...details}>
+    <summary><Icon /> Where this is in the genome <span className="muted">· {list.length} place{list.length === 1 ? '' : 's'} on {n} chromosome{n === 1 ? '' : 's'}</span></summary>
+    <Karyogram cs={cs} compact genome={who} label="Where the genes and variants in this answer are"
+      pins={list.map(l => ({ chrom: l.chrom, start: l.start, end: l.end, label: l.label, big: true, color: colour(l), tip: whereOf(l), target: targetOf(l) }))} />
+    <div className="legend"><span><i style={{ background: 'var(--accent)' }} />gene</span><span><i style={{ background: 'var(--c2)' }} />variant</span></div>
+    <div className="cv-where-list">{Object.entries(by).map(([c, ls]) => <div className="cv-wl" key={c}><span className="cv-wl-c">{c === 'MT' ? 'MT' : `Chr ${c}`}</span>
+      <div>{ls.map(l => <Chip key={l.label} target={targetOf(l)} label={l.label} genome={who} tip={`${whereOf(l)}. Open it, down to the DNA letters`} />)}</div></div>)}</div>
+    <p className="muted small">Click a place to see it on its chromosome, with {who ? nameOf(who) : 'this person'}’s own DNA letters there.</p></details>;
+}
+
+// The names an answer (a turn of ai.jsx) adds beyond what the AI looked up, placed by the knowledge base and added to its
+// places: true when any were found.
+export async function resolvePlaces(t) {
+  const names = candidates(t.answer, t.loci);
+  if (!names.length) return false;
+  try {
+    const found = Object.entries((await api(`/chromosomes/locate?q=${encodeURIComponent(names.join(',') + ',')}`)).items).filter(([, p]) => p.kind === 'gene' || p.kind === 'variant');
+    t.loci = [...(t.loci || []), ...found.map(([k, p]) => ({ label: p.kind === 'gene' ? p.label : k, kind: p.kind, chrom: p.chrom, start: p.start, end: p.end, band: p.band }))];
+    return found.length > 0;
+  } catch { return false; }  // the map is an extra: the answer stands without it
+}

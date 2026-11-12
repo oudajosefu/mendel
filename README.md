@@ -36,7 +36,7 @@ model on your own computer) and sends it only what it looks up.
 | **Ancestry & lineages** | Regional admixture against present-day reference populations (including Levantine groups), mtDNA and Y haplogroups |
 | **Polygenic scores** | Opt-in, educational, gVCF-aware, normalised against Middle Eastern and European references |
 | **Genome explorer** | Search any condition, gene, trait or rsID; see the linked genes (GenCC, ClinVar, MedlinePlus) and *your* variants there |
-| **Chromosome view** | Your genome as chromosomes, with where your results sit; zoom into any chromosome, band or gene, follow either copy, and open the DNA letters there with your own variants, in plain words or in a professional view. It opens from any gene or variant on any page |
+| **Chromosome view** | Your genome as chromosomes, with where your results sit; zoom into any chromosome, band or gene, follow either copy, and open the DNA letters there with your own variants, in plain words or in a professional view. It opens from any gene or variant on any page, and from Ask AI's answers |
 | **Family** | Verifies relationships from DNA, checks Mendelian consistency, and maps which chromosome copies siblings share |
 | **Couple planner** | Exact probabilities for a future child: recessive, X-linked and dominant conditions, traits from whole parental haplotypes, lineages, and the spread of polygenic tendencies for any trait you choose, each explained in plain words with an interactive chart; validated against real children when a couple's children are imported |
 | **Ask AI** (optional) | Ask what a finding means, whether someone's DNA points to a trait, or what a couple's children could inherit; the AI looks the evidence up in the genomes and the literature and shows what it checked. An exploratory mode proposes hypotheses beyond the literature and tests them statistically on the genomes, with interactive charts |
@@ -165,6 +165,11 @@ scores, homozygosity, family and couple comparisons) stay withheld from the AI t
 shows what is withheld for the genomes Ask AI uses. People's names are removed from literature searches. Keys are kept in `data/ai/settings.json` (readable only by you) and never sent to the browser. If
 an answer links a source that none of its look-ups, searches or page reads returned, the page flags that link so you
 can check it.
+
+Under each answer, **Where this is in the genome** maps the genes and variants it names onto the chromosomes, and their
+first mention in the text becomes a link: either opens the [chromosome view](#chromosome-view) at that place, down to
+the person's own DNA letters there. The places come from what the AI looked up, plus the rsIDs and the gene symbols in
+italics in its answer that the knowledge base recognises.
 
 | Depth | What the AI does | Claude cost cap |
 |---|---|---|
