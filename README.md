@@ -41,6 +41,7 @@ model on your own computer) and sends it only what it looks up.
 | **Chromosome view** | Your genome as chromosomes, with where your results sit; zoom into any chromosome, band or gene, follow either copy, and open the DNA letters there with your own variants, in plain words or in a professional view. It opens from any gene or variant on any page, and from Ask AI's answers |
 | **Family** | Verifies relationships from DNA, checks Mendelian consistency, and maps which chromosome copies siblings share |
 | **Couple planner** | Exact probabilities for a future child: recessive, X-linked and dominant conditions, traits from whole parental haplotypes, lineages, and the spread of polygenic tendencies for any trait you choose, each explained in plain words with an interactive chart; validated against real children when a couple's children are imported |
+| **Plain words** | Genetics and statistics terms on every page are marked in the simple view: point at one, focus it or tap it for what it means, with a link to its Wikipedia article |
 | **Ask AI** (optional) | Ask what a finding means, whether someone's DNA points to a trait, or what a couple's children could inherit; the AI looks the evidence up in the genomes and the literature and shows what it checked. An exploratory mode proposes hypotheses beyond the literature and tests them statistically on the genomes, with interactive charts |
 
 <table>
@@ -172,6 +173,10 @@ Under each answer, **Where this is in the genome** maps the genes and variants i
 first mention in the text becomes a link: either opens the [chromosome view](#chromosome-view) at that place, down to
 the person's own DNA letters there. The places come from what the AI looked up, plus the rsIDs and the gene symbols in
 italics in its answer that the knowledge base recognises.
+
+Every number in an answer carries the AI's explanation of what it means there (a chance of what, for whom, compared
+with what), shown when you point at the number, focus it or tap it; so do technical terms the answer does not explain in
+the text. Terms it leaves unexplained show the glossary's meaning, as on every page of the simple view.
 
 | Depth | What the AI does | Claude cost cap |
 |---|---|---|

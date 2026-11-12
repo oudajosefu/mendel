@@ -54,7 +54,8 @@ mendel/
   api.py         feature routes (imports modules lazily)
 web/             the UI: React and TypeScript in src/ (App.tsx: shell and routes; pages/; access.tsx: opt-ins; ai.tsx:
                  Ask AI's conversations; figures.tsx; chromosomes.tsx, viewer.tsx, viewer-detail.tsx: the chromosome
-                 view; places.ts: the genes and variants an answer names; md.ts; store.ts: the state outside React),
+                 view; places.ts: the genes and variants an answer names; md.ts; glossary.ts: the terms that ui.tsx
+                 marks on the page; store.ts: the state outside React),
                  built by Vite into dist/ (committed, so running Mendel needs no Node.js; served by server.py)
 data/            personal: genomes/<id>/{meta.json,input.vcf.gz,variants.vcf.gz,sv.vcf.gz,cnv.vcf.gz,results/*.json},
                  settings.json (the app's settings, core.settings(); Ask AI's keys stay in ai/settings.json)
@@ -265,7 +266,11 @@ gene symbols placed with the knowledge base), taken from the result the model it
 section holds; the page links the answer's first mention of each to the chromosome view and maps them under the answer
 (`linkAnswer` in `web/src/places.ts`, `AnswerMap`), and asks `/chromosomes/locate` about italic gene symbols and rsIDs the answer adds. `unverified` lists the answer's
 links that no tool result, search or page read returned while answering (compared by PMID, PMCID, DOI or URL), so the
-page can flag a source the model may have recalled rather than retrieved. The stream starts with a `job` event (the question's id) and carries a `ping`
+page can flag a source the model may have recalled rather than retrieved. `SYSTEM` asks for every statistic in the answer
+to be written `[[text|what it means here]]` (and a term the sentence does not explain, with a third part naming its
+Wikipedia article); `md.ts` draws each as a `.gl` button that shows the explanation in the glossary card (`GlossCard` in
+`web/src/ui.tsx`), the card that the simple view's glossary marks (`glossary()`: the first mention of each term of
+`web/src/glossary.ts` in a card, callout, details box or answer, added after React draws the page) also use. The stream starts with a `job` event (the question's id) and carries a `ping`
 after `HEARTBEAT` seconds of silence (long thinking, slow look-ups and retries), since browsers and networks drop a quiet
 stream. A client disconnect (Stop, a closed page, a dropped stream) sets `job.gone`; the loop stops at its next step
 (`Job.check` before each request, during the stream, and between tool calls: `Interrupted`), so nothing more is spent.

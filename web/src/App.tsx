@@ -5,7 +5,7 @@ import type { ComponentType } from 'react';
 import { Access, AccessButton } from './access.tsx';
 import { Tip } from './figures.tsx';
 import { S, MODULES, boot, choosePerson, person, setAdvanced, useApp } from './store.ts';
-import { Boundary } from './ui.tsx';
+import { Boundary, GlossCard, glossary } from './ui.tsx';
 import type { PageProps } from './ui.tsx';
 import { QuickLook } from './viewer.tsx';
 import { AboutPage, AddPage, Home } from './pages/home.tsx';
@@ -62,7 +62,7 @@ function Nav() {
 export default function App() {
   useApp();
   const main = useRef<HTMLElement>(null);
-  useEffect(() => { document.body.classList.toggle('advanced', S.advanced); }, [S.advanced]);
+  useEffect(() => { document.body.classList.toggle('advanced', S.advanced); glossary(!S.advanced); }, [S.advanced]);
   useEffect(() => { boot(); }, []);
   // a new page starts at the top, and the keyboard and screen readers move to it, unless the page focused a field
   // itself or the focus is on the header's person or in the Access menu
@@ -105,6 +105,7 @@ export default function App() {
     </div>
     {S.toasts.map(t => <div key={t.id} className="toast">{t.msg}</div>)}
     <Tip />
+    <GlossCard />
     <QuickLook />
   </>;
 }

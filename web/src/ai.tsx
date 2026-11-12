@@ -9,7 +9,7 @@ import type { MouseEvent, ToggleEvent } from 'react';
 import { aiAgreed } from './access.tsx';
 import { AnswerMap, resolvePlaces } from './chromosomes.tsx';
 import { Figure } from './figures.tsx';
-import { md, mdBlocks } from './md.ts';
+import { NOTE, md, mdBlocks } from './md.ts';
 import { linkAnswer } from './places.ts';
 import type { Locus } from './places.ts';
 import { S, aiWhere, emit, store, toast, useApp } from './store.ts';
@@ -165,9 +165,10 @@ function resumeAnswer(conv: Conv, i: number) {
 }
 
 const FIG_MARK = /^[ \t]*\{\{figure (\d+)\}\}[ \t]*$/gm;
-// copy an answer as formatted text for notes, emails or documents, with its Markdown as the plain text
-function copyAnswer(a: string) {
-  const done = () => toast('Answer copied'), failed = () => toast('Could not copy the answer');
+// copy an answer as formatted text for notes, emails or documents, with its Markdown as the plain text (without the
+// explanations of its numbers, which are for the page)
+function copyAnswer(answer: string) {
+  const done = () => toast('Answer copied'), failed = () => toast('Could not copy the answer'), a = answer.replace(NOTE, '$1');
   const html = md(a.replace(FIG_MARK, '')).replace(/\{\{figure (\d+)\}\}/g, 'Figure $1'), blob = (s: string, type: string) => new Blob([s], { type });
   try {  // created and written in the click itself: Safari allows the clipboard only there
     (window.ClipboardItem ? navigator.clipboard.write([new ClipboardItem({ 'text/html': blob(html, 'text/html'), 'text/plain': blob(a, 'text/plain') })])

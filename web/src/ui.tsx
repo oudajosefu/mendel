@@ -1,11 +1,12 @@
-// Building blocks the pages share: badges, consent gates, variant tables, the 100-icon risk array. A variant or gene
-// they list carries a small button (Chip) that opens it in the chromosome view.
-import { Component, Fragment } from 'react';
+// Building blocks the pages share: badges, consent gates, variant tables, the 100-icon risk array, and the glossary's
+// marks and card. A variant or gene they list carries a small button (Chip) that opens it in the chromosome view.
+import { Component, Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Chip, site } from './chromosomes.tsx';
+import { TERMS, termsIn, wikiUrl } from './glossary.ts';
 import { S, consented, grant, revoke, viewingName } from './store.ts';
 import type { Json, Load } from './store.ts';
-import { asList, clip, pct, str } from './util.ts';
+import { asList, cap, clip, pct, str } from './util.ts';
 
 // what a page gets (App.tsx): its #/ address's decoded parts, and its ?query
 export interface PageProps { args: string[]; q: URLSearchParams }
@@ -111,6 +112,178 @@ export function CoverageTable({ cov, extra = [] }: { cov?: Json[] | Json | null;
 }
 
 export const listItems = (xs: unknown): ReactNode[] => asList(xs).map((x, i) => <li key={i}>{str(x)}</li>);
+
+// ------------------------------------------------------------------ the glossary on the page
+
+// The words come from Mendel's pages and from the server's results alike, so the marks are added after React has drawn
+// the page, outside React: a text node React drew is cut short before its first term, and the marks and the rest of its
+// text follow it. React only ever writes, moves or removes its own nodes, so when it changes or removes one of them, the
+// MutationObserver takes the marks away again (before the page is painted) and marks the new text.
+
+// each mark's first mention counts within the innermost of these; marks go only inside main and the Access menu
+const SCOPE = '.card, .callout, details, .md, figure, main, #access';
+// never inside controls, code, drawings, the page title, an AI explanation or a mark
+const SKIP = 'a, button, label, summary, select, option, textarea, input, code, pre, kbd, svg, h1, .mono, .gl, [data-no-gloss]';
+const split = new Map<Text, ChildNode[]>();  // a text node React drew, cut short before its first mark -> what follows it
+const whole = new WeakMap<Text, string>();  // that node's text as React drew it
+let mo: MutationObserver | null = null;
+
+function restore(t: Text, keep = false): void {  // keep: React has just written the node's new text
+  for (const n of split.get(t)!) n.remove();
+  if (!keep) t.data = whole.get(t)!;
+  split.delete(t);
+}
+
+function wrap(t: Text, hits: [number, number, number][]): void {
+  const s = t.data, after: ChildNode[] = [];
+  hits.forEach(([at, n, k], i) => {
+    const b = document.createElement('button');
+    Object.assign(b, { type: 'button', className: 'gl', textContent: s.slice(at, at + n) });
+    b.dataset.glK = String(k);
+    after.push(b, new Text(s.slice(at + n, hits[i + 1]?.[0] ?? s.length)));
+  });
+  whole.set(t, s);
+  t.data = s.slice(0, hits[0][0]);
+  t.after(...after);
+  split.set(t, after);
+}
+
+// mark the first mention of each term in a scope and in the scopes inside it, afresh
+function mark(scope: Element): void {
+  for (const [t] of split) if (!t.isConnected) split.delete(t); else if (scope.contains(t)) restore(t);
+  const seen = new Map<Element, Set<number>>(), seenIn = (n: Node) => {
+    const sc = n.parentElement!.closest(SCOPE)!;
+    if (!seen.has(sc)) seen.set(sc, new Set());
+    return seen.get(sc)!;
+  };
+  for (const el of scope.querySelectorAll('.gl')) {  // what an AI answer explains itself counts as explained
+    const s = seenIn(el);
+    for (const [, , k] of termsIn(el.textContent || '')) s.add(k);
+  }
+  const walk = document.createTreeWalker(scope, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, { acceptNode: n => n.nodeType === Node.TEXT_NODE
+    ? NodeFilter.FILTER_ACCEPT : (n as Element).matches(SKIP) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP });
+  const todo: [Text, [number, number, number][]][] = [];
+  for (let t: Node | null; (t = walk.nextNode());) {
+    const s = seenIn(t), hits = termsIn((t as Text).data).filter(([, , k]) => !s.has(k) && s.add(k));
+    if (hits.length) todo.push([t as Text, hits]);
+  }
+  for (const [t, hits] of todo) wrap(t, hits);  // after the walk, which the new nodes would otherwise join
+}
+
+// one Tab stop per term on the page and in the Access menu, its first mark: a page of many cards would otherwise have
+// hundreds (pointing at or tapping any mark still shows its card)
+function tabStops(): void {
+  for (const root of document.querySelectorAll('main, #access')) {
+    const seen = new Set<string>();
+    for (const b of root.querySelectorAll<HTMLElement>('.gl[data-gl-k]')) {
+      b.tabIndex = seen.has(b.dataset.glK!) ? -1 : 0;
+      seen.add(b.dataset.glK!);
+    }
+  }
+}
+
+// marks on (the simple view) or off (the Advanced view)
+export function glossary(on: boolean): void {
+  mo ||= new MutationObserver(recs => {
+    const scopes = new Set<Element>();
+    for (const r of recs) {
+      if (r.type === 'characterData' && split.has(r.target as Text)) restore(r.target as Text, true);
+      for (const n of r.removedNodes) if (split.has(n as Text)) restore(n as Text);
+      const sc = (r.target instanceof Element ? r.target : r.target.parentElement)?.closest(SCOPE);
+      if (sc?.closest('main, #access') && !sc.closest(SKIP)) scopes.add(sc);  // not a card that is a link
+    }
+    for (const sc of scopes) if (![...scopes].some(o => o !== sc && o.contains(sc))) mark(sc);  // the outermost do the rest
+    if (scopes.size) tabStops();
+    mo!.takeRecords();  // the marks' own changes
+  });
+  if (on) {
+    mo.observe(document.body, { childList: true, characterData: true, subtree: true });
+    for (const root of document.querySelectorAll('main, #access')) mark(root);
+    tabStops();
+  } else {
+    mo.disconnect();
+    for (const [t] of split) restore(t);
+  }
+  mo.takeRecords();
+}
+
+// What a mark explains: a glossary term in general (data-gl-k), or a number or term of an Ask AI answer where it stands
+// (data-gl), with the Wikipedia article the AI named (data-gl-wiki) or else the glossary's for a term in it.
+function explained(el: HTMLElement): { text: string; ai: boolean; wiki: [title: string, url: string] | null } {
+  const ai = el.dataset.glK == null, k = ai ? termsIn(el.textContent || '')[0]?.[2] : +el.dataset.glK!, w = el.dataset.glWiki;
+  const wiki: [string, string] | null = w ? [w, `https://en.wikipedia.org/wiki/Special:Search?search=${encodeURIComponent(w)}&go=Go`]
+    : k == null ? null : [TERMS[k][2].split('#')[0], wikiUrl(TERMS[k][2])];
+  return { text: ai ? el.dataset.gl || '' : TERMS[k!][1], ai, wiki };
+}
+
+// The card a mark (.gl, glossary.ts) shows: on hover, on keyboard focus, or kept open by a click or tap until a click
+// elsewhere. Opened from the keyboard, it takes the focus to its Wikipedia link; Tab from there goes on from the mark,
+// and Esc closes it.
+export function GlossCard() {
+  const card = useRef<HTMLDivElement>(null), [el, setEl] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    const c = card.current!;
+    let cur: HTMLElement | null = null, kept = false, quiet = false, timer = 0;
+    const show = (t: HTMLElement) => {
+      clearTimeout(timer);
+      if (t === cur) return;
+      cur?.removeAttribute('aria-describedby');
+      t.setAttribute('aria-describedby', 'gl-card');
+      cur = t; kept = false; setEl(t);
+    };
+    const hide = () => { clearTimeout(timer); cur?.removeAttribute('aria-describedby'); cur = null; kept = false; setEl(null); };
+    const after = (ms: number, f: () => void) => { clearTimeout(timer); timer = setTimeout(f, ms); };
+    const markOf = (e: Event) => (e.target as Element).closest?.<HTMLElement>('.gl') || null;
+    const inCard = (n: EventTarget | null) => n instanceof Node && c.contains(n);
+    const over = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') return;  // a tap is a click
+      const t = markOf(e);
+      if (t) after(cur ? 0 : 150, () => show(t));
+      else if (inCard(e.target)) clearTimeout(timer);
+      else if (cur && !kept) after(250, hide);
+    };
+    const focus = (e: FocusEvent) => { const t = markOf(e); if (t && !quiet) show(t); else if (cur && !kept && !inCard(e.target)) hide(); };
+    const down = (e: PointerEvent) => { if (cur && kept && !markOf(e) && !inCard(e.target)) hide(); };
+    const click = (e: MouseEvent) => {
+      const t = markOf(e);
+      if (!t) return;
+      if (t === cur && kept && e.detail) return hide();  // a second click closes it
+      show(t);
+      kept = true;
+      if (!e.detail) setTimeout(() => c.querySelector('a')?.focus());  // from the keyboard: on to its link
+    };
+    const key = (e: KeyboardEvent) => {
+      const t = cur, back = inCard(document.activeElement);
+      if (!t || (e.key !== 'Escape' && !(e.key === 'Tab' && back))) return;
+      hide();
+      if (!back) return;
+      quiet = true; t.focus(); quiet = false;  // Tab goes on from the mark; Shift+Tab stops on it
+      if (e.key !== 'Tab' || e.shiftKey) e.preventDefault();
+    };
+    const scroll = (e: Event) => { if (cur && !inCard(document.activeElement) && (e.target === document || (e.target as Node).contains?.(cur))) hide(); };
+    const on: [string, EventListener][] = [['pointerover', over as EventListener], ['focusin', focus as EventListener], ['pointerdown', down as EventListener],
+      ['click', click as EventListener], ['keydown', key as EventListener]];
+    for (const [k, f] of on) document.addEventListener(k, f);
+    document.addEventListener('scroll', scroll, { capture: true, passive: true });
+    return () => {
+      for (const [k, f] of on) document.removeEventListener(k, f);
+      document.removeEventListener('scroll', scroll, { capture: true });
+      clearTimeout(timer);
+    };
+  }, []);
+  useLayoutEffect(() => {  // in the top layer (over the Access menu too), under the mark or else above it
+    const c = card.current!, open = c.matches(':popover-open');
+    if (!el) { if (open) c.hidePopover(); return; }
+    if (!open) c.showPopover();
+    const r = el.getClientRects()[0] || el.getBoundingClientRect(), w = c.offsetWidth, h = c.offsetHeight;
+    c.style.left = `${Math.max(8, Math.min(r.left, innerWidth - w - 8))}px`;
+    c.style.top = `${r.bottom + 6 + h > innerHeight - 8 ? Math.max(8, r.top - h - 6) : r.bottom + 6}px`;
+  }, [el]);
+  const x = el && explained(el), name = el?.textContent || '';
+  return <div ref={card} id="gl-card" className="gl-card" popover="manual" role="tooltip">
+    {x && <><b>{name === name.toLowerCase() ? cap(name) : name}</b>{x.ai && <span className="muted"> · in this answer</span>}<p>{x.text}</p>
+      {x.wiki && <a href={x.wiki[1]} target="_blank" rel="noopener">Wikipedia: {x.wiki[0]} ↗</a>}</>}</div>;
+}
 
 // ------------------------------------------------------------------ loading and errors
 

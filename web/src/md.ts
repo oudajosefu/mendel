@@ -10,18 +10,33 @@ export const esc = (s: unknown): string => String(s ?? '').replace(/[&<>"']/g, c
 const MD = { item: /^( *)([-*+•]|(\d{1,9})[.)])[ \t]+(.*)$/, head: /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/,
   fence: /^ *(`{3,}|~{3,})/, rule: /^ {0,3}([-*_])( *\1){2,} *$/, quote: /^ *>/, row: /^ *\|.*\| *$/ };
 
-const inline = (t: string): string => { const kept: string[] = [], keep = (s: string) => `\u0000${kept.push(s) - 1}\u0000`; return esc(t)
-  .replace(/\\`|`([^`]+)`/g, (_, c) => keep(c === undefined ? '`' : `<code>${c}</code>`))  // \` is a backtick; code is literal
-  .replace(/\\([\\`*_{}[\]()#+.!|~-])/g, (_, c) => keep(c))  // \* etc.: a literal character
-  .replace(/&lt;(https?:\/\/\S+?)&gt;/g, (_, u) => keep(`<a href="${u}" target="_blank" rel="noopener">${u}</a>`))
+// The AI's explanation of a number or a term where it stands (mendel/ai.py asks for one for every statistic):
+// [[text|what it means here]] or [[text|what it means|Wikipedia article]]. It becomes a mark (.gl) that shows the
+// explanation in the glossary card (GlossCard in ui.tsx). One still being written, at the end of a streaming answer, is
+// drawn as far as it goes; [[text]] is its text.
+export const NOTE = /\[\[([^[\]|\n]+)(?:\|([^[\]|\n]*))?(?:\|([^[\]|\n]*))?(\]\]|$)/g;
+
+const emph = (s: string): string => s
   .replace(/\*\*\*(?=\S)(.+?)(?<=\S)\*\*\*/g, '<b><i>$1</i></b>')
   .replace(/(\*\*|__)(?=\S)(.+?)(?<=\S)\1/g, '<b>$2</b>')  // **CYP2C19*2** too: star alleles inside bold
-  .replace(/(^|[\s(;[])\*(?=\S)([^*\n]*\S)\*(?=[\s).,;:!?&\]]|$)/g, '$1<i>$2</i>')  // never *1/*2
-  .replace(/\[([^\]]+)\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\)/g, (_, t, u) => /^\d+$/.test(t)
-    ? `<sup><a href="${u}" target="_blank" rel="noopener">${t}</a></sup>` : `<a href="${u}" target="_blank" rel="noopener">${t}</a>`)
-  .replace(/\u0000(\d+)\u0000/g, (_, i) => kept[i]); };
+  .replace(/(^|[\s(;[])\*(?=\S)([^*\n]*\S)\*(?=[\s).,;:!?&\]]|$)/g, '$1<i>$2</i>');  // never *1/*2
+const inline = (t: string): string => {
+  const kept: string[] = [], keep = (s: string) => `\u0000${kept.push(s) - 1}\u0000`, back = (s: string) => s.replace(/\u0000(\d+)\u0000/g, (_, i) => kept[i]);
+  const attr = (s = '') => back(emph(s)).replace(/<[^>]*>/g, '').trim();  // escaped already; *italics* and code as plain text
+  return back(emph(esc(t)
+    .replace(/\\`|`([^`]+)`/g, (_, c) => keep(c === undefined ? '`' : `<code>${c}</code>`))  // \` is a backtick; code is literal
+    .replace(/\\([\\`*_{}[\]()#+.!|~-])/g, (_, c) => keep(c))  // \* etc.: a literal character
+    .replace(/&lt;(https?:\/\/\S+?)&gt;/g, (_, u) => keep(`<a href="${u}" target="_blank" rel="noopener">${u}</a>`))
+    .replace(NOTE, (_, text, why, wiki) => {
+      const s = back(emph(text));
+      return keep(why == null ? s : `<button type="button" class="gl" data-gl="${attr(why)}"${attr(wiki) ? ` data-gl-wiki="${attr(wiki)}"` : ''}>${s}</button>`);
+    }))
+    .replace(/\[([^\]]+)\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\)/g, (_, t, u) => /^\d+$/.test(t)
+      ? `<sup><a href="${u}" target="_blank" rel="noopener">${t}</a></sup>` : `<a href="${u}" target="_blank" rel="noopener">${t}</a>`));
+};
 const ind = (l: string): number => l.length - l.trimStart().length;
-const cells = (l: string): string[] => l.trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map(c => c.trim());
+// a row's cells: split at each | that is not escaped and not inside a [[text|explanation]]
+const cells = (l: string): string[] => l.trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|(?![^[]*\]\])/).map(c => c.trim());
 const table = ([head, delim, ...rest]: string[]): string => {  // GFM: the second row sets each column's alignment
   const al = /^ *\|? *:?-+:? *(\| *:?-+:? *)*\|? *$/.test(delim || '') ? cells(delim).map(c => c.endsWith(':') ? c.startsWith(':') ? 'center' : 'right' : '') : null;
   const tr = (tag: string, r: string) => `<tr>${cells(r).map((c, k) => `<${tag}${al?.[k] ? ` style="text-align:${al[k]}"` : ''}>${inline(c)}</${tag}>`).join('')}</tr>`;

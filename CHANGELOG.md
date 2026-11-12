@@ -8,6 +8,15 @@ All notable changes to Mendel are recorded here. The format follows
 
 ### Added
 
+- **Explanations on hover.** In the simple view, the first mention of each genetics or statistics term in a card or
+  section is marked with a dotted underline: variant, allele, heterozygous, carrier, penetrance, polygenic score, odds
+  ratio, percentile, ClinVar, rsID and about 120 more, in Mendel's own words and in results alike. Pointing at a mark,
+  focusing it or tapping it shows what the term means in plain words, with a link to its Wikipedia article. The
+  Advanced view has no marks.
+- Ask AI's answers carry the same marks, and **the AI explains its numbers** where it gives them: pointing at a
+  percentage, chance, odds ratio or percentile in an answer shows what it means there (a chance of what, for whom,
+  compared with what), and the AI explains the same way any technical term the sentence does not. Copy answer leaves
+  the explanations out.
 - A **chromosome view**. The new Chromosomes page draws a person's genome as its chromosomes, each as many times as
   they have it, with a dot wherever one of their results sits. Any chromosome can be zoomed into: an arm, a band, a
   gene, and down to a window of DNA letters of a chosen size, with the person's own variants on each copy, the amino
