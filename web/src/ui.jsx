@@ -1,5 +1,7 @@
-// Building blocks the pages share: badges, consent gates, variant tables, the 100-icon risk array.
+// Building blocks the pages share: badges, consent gates, variant tables, the 100-icon risk array. A variant or gene
+// they list carries a small button (Chip) that opens it in the chromosome view.
 import { Component, Fragment } from 'react';
+import { Chip, site } from './chromosomes.jsx';
 import { S, consented, grant, revoke, viewingName } from './store.js';
 import { asList, clip, pct, str } from './util.js';
 
@@ -68,13 +70,15 @@ export function Limitations({ r }) {
 export function VariantLine({ v }) {
   if (!v) return null;
   return <><span className="mono">{v.gene ? v.gene + ' ' : ''}{v.hgvs_p || ''}</span>{' '}
-    <span className="muted mono">{`${v.chrom}:${(+v.pos).toLocaleString()} ${v.ref}>${v.alt}`}{v.rsid ? ' · ' + v.rsid : ''}</span></>;
+    <span className="muted mono">{`${v.chrom}:${(+v.pos).toLocaleString()} ${v.ref}>${v.alt}`}{v.rsid ? ' · ' + v.rsid : ''}</span>{' '}
+    <Chip target={site(v)} name={v.rsid || v.hgvs_p || `${v.chrom}:${v.pos}`} /></>;
 }
 
 export function VariantTable({ vs, cols = ['gene', 'hgvs_p', 'consequence', 'zygosity', 'clinvar', 'confidence', 'locus'] }) {
   if (!vs?.length) return <p className="muted">None.</p>;
   const cell = (v, c) => {
-    if (c === 'locus') return <><span className="mono">{`${v.chrom}:${v.pos} ${v.ref}>${v.alt}`}</span>
+    if (c === 'locus') return <><span className="mono">{`${v.chrom}:${v.pos} ${clip(String(v.ref), 24)}>${clip(String(v.alt), 24)}`}</span>{' '}
+      <Chip target={site(v)} name={v.rsid || v.hgvs_p || `${v.chrom}:${v.pos}`} />
       {v.rsid && <><br /><Ext href={`https://www.ncbi.nlm.nih.gov/snp/${v.rsid}`}>{v.rsid}</Ext></>}</>;
     if (c === 'clinvar') return v.clinvar ? <><Ext href={v.clinvar.url}>{v.clinvar.sig}</Ext> {'★'.repeat(v.clinvar.stars || 0)}<br />
       <small>{clip(v.clinvar.conditions || '', 90)}</small></> : <span className="muted">—</span>;
@@ -94,7 +98,7 @@ export function CoverageTable({ cov, extra = [] }) {
     : (r.certified_fraction ?? 1) < 0.95 || (r.paralog_fraction ?? 0) > 0.2);
   return <details><summary>Which genes could be checked ({rows.length - part.length} fully, {part.length} partly or not at all)</summary>
     <div className="scroll"><table><thead><tr><th>Gene</th><th>Coding sequence read</th><th>In duplicated region</th>{extra.map(([h]) => <th key={h}>{h}</th>)}</tr></thead><tbody>
-      {rows.map((r, i) => <tr key={i}><td>{r.gene || r.symbol}</td><td>{pct(r.certified_fraction ?? r.coverage?.certified_fraction, 1)}</td>
+      {rows.map((r, i) => <tr key={i}><td>{r.gene || r.symbol} <Chip target={`gene:${r.gene || r.symbol}`} name={r.gene || r.symbol} /></td><td>{pct(r.certified_fraction ?? r.coverage?.certified_fraction, 1)}</td>
         <td>{pct(r.paralog_fraction ?? r.coverage?.paralog_fraction)}</td>{extra.map(([h, f]) => <td key={h}>{f(r)}</td>)}</tr>)}
     </tbody></table></div></details>;
 }

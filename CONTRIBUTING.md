@@ -72,7 +72,7 @@ Each analysis module also has a self-check that runs on the genomes you have imp
 the demo couple. The checks that compare parents with their children need a real trio:
 
 ```bash
-python3 -B -m mendel.health       # also: carrier, pgx, traits, haplogroups, ancestry, prs, roh, explorer, couple, ai
+python3 -B -m mendel.health       # also: carrier, pgx, traits, haplogroups, ancestry, prs, roh, explorer, chromosomes, couple, ai
 ```
 
 Their output can include genotypes and haplogroups of the people imported, so never paste it publicly when it comes

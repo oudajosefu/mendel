@@ -29,6 +29,7 @@ export function Home() {
       <a className="card tile" href="#/couple"><div className="k">Couple planner</div><div className="v">What could our child inherit?</div><div className="muted">Shared carrier risks, traits, lineages and polygenic spread — exact probabilities</div></a>
       <a className="card tile" href="#/ask"><div className="k">Ask AI</div><div className="v">Ask about your DNA</div><div className="muted">What a finding means, traits, what children could inherit — answered from the genomes and the literature, with your own AI</div></a>
       <a className="card tile" href="#/explore"><div className="k">Genome explorer</div><div className="v">Search a condition or gene</div><div className="muted">See the genes involved and your own variants there</div></a>
+      <a className="card tile" href="#/chromosomes"><div className="k">Chromosomes</div><div className="v">Zoom into your DNA</div><div className="muted">From a chromosome to a gene to the DNA letters, with your own variants and where your results sit</div></a>
     </div>
   </>}</Loaded>;
 }

@@ -3,6 +3,7 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { aiAgreed, planConsents } from '../access.jsx';
 import { AiOpts, Thread, aiChoice, newTurn, streamAnswer } from '../ai.jsx';
+import { Chip } from '../chromosomes.jsx';
 import { md } from '../md.js';
 import { S, aiWhere, api, consented, emit, personName, post, readyGenomes, refreshGenomes, store, toast, useApp, useLoad } from '../store.js';
 import { AskLink, Badge, Evidence, Ext, Gate, IconArray, Limitations, Loaded } from '../ui.jsx';
@@ -51,7 +52,7 @@ function CoupleResults({ c }) {
     <div className="callout">{c.summary}</div>{c.background && <div className="callout warn">{c.background}</div>}
     <p><AskLink who={[f.id, m.id]} q={`What should ${f.name} and ${m.name} know about what their children could inherit?`} label="Ask AI about this couple" /></p>
     <h2>Single-gene conditions</h2>
-    {conds.length ? conds.map((r, i) => <Condition key={i} r={r} />)
+    {conds.length ? conds.map((r, i) => <Condition key={i} r={r} f={f} m={m} />)
       : <div className="card callout good">Neither partner carries a detectable variant in the same recessive gene, and no dominant or X-linked findings were seen — among genes that could be assessed.</div>}
     {(lin.maternal || lin.paternal) && <><h2>Lineages</h2><div className="card">
       {lin.maternal && <p>Every child inherits the mother's mitochondrial lineage: <b>{lin.maternal}</b>.</p>}
@@ -71,7 +72,7 @@ function CoupleResults({ c }) {
   </>;
 }
 
-function Condition({ r }) {
+function Condition({ r, f, m }) {
   const kind = r.pattern === 'both carriers' || r.pattern === 'dominant' ? 'bad' : r.pattern === 'x-linked' ? 'warn' : r.pattern === 'consanguinity' ? 'warn' : 'info';
   const risk = r.pattern === 'x-linked' ? `sons ${oneIn(r.affected_children?.sons)} · daughters carriers ${oneIn(r.carriers_children?.daughters)}`
     : r.risk ? `${r.risk_kind ? r.risk_kind + ' ' : ''}${oneIn(r.risk)}` : 'reduced, but not zero';
@@ -81,6 +82,8 @@ function Condition({ r }) {
     {r.pattern === 'x-linked' && r.affected_children?.sons ? <IconArray p={r.affected_children.sons} label="sons affected" />
       : r.risk >= 0.01 ? <IconArray p={r.risk} label={r.risk_kind === 'roughly' ? 'pregnancies affected (a rough estimate)' : 'pregnancies affected'} /> : null}
     <p className="muted">{r.basis}</p>
+    {r.gene && <p className="small muted">See <i>{r.gene}</i> on its chromosome in <Chip target={`gene:${r.gene}`} label={f.name} genome={f.id} name={r.gene} />{' '}
+      <Chip target={`gene:${r.gene}`} label={m.name} genome={m.id} name={r.gene} /></p>}
     {r.confidence && <small className="muted">{r.confidence}</small>}{r.kinship != null && <small className="adv muted">Kinship {r.kinship}</small>}</div>;
 }
 

@@ -1,5 +1,7 @@
-// The genome explorer: search, and a gene's, condition's or region's page with the person's own variants there.
+// The genome explorer: search, and a gene's or condition's page with the person's own variants there (a variant or a
+// region opens in the chromosome view).
 import { useState } from 'react';
+import { Chip, site } from '../chromosomes.jsx';
 import { S, api, apoeLocus, apoeTrait, consented, needs, person, personName, useApp, useGenome, useLoad } from '../store.js';
 import { AskLink, Badge, Ext, Gate, Join, Loaded, VariantTable } from '../ui.jsx';
 import { asList, pct } from '../util.js';
@@ -13,7 +15,7 @@ export function ExplorePage({ q }) {
   const g = S.person || '';
   const href = h => h.kind === 'gene' ? `#/gene/${encodeURIComponent(h.key)}?genome=${g}`
     : h.kind === 'condition' || h.kind === 'trait' ? `#/condition/${encodeURIComponent(h.key)}?genome=${g}`
-    : h.kind === 'variant' || h.kind === 'region' ? `#/region/${h.chrom}:${Math.max(1, (h.start || 0) - (h.kind === 'variant' ? 50 : 0))}-${(h.end || h.start || 0) + (h.kind === 'variant' ? 50 : 0)}?genome=${g}` : '#/explore';
+    : h.kind === 'variant' || h.kind === 'region' ? `#/chromosomes/${encodeURIComponent(h.key)}?genome=${g}` : '#/explore';
   return <>
     <h1>Genome explorer</h1>
     <p className="lead">Search a condition, gene, trait or variant. You'll see what science links to it and what {person()?.name || 'this person'}'s genome contains there.</p>
@@ -51,7 +53,8 @@ function Gene({ g, sym, gid }) {
   const notable = mine.filter(v => v.clinvar?.plp || coding(v)), conds = asList(g.conditions), cc = g.clinvar?.counts || {}, cov = g.coverage || {};
   return <>
     <h1>{symbol} <small className="muted">{info.name || ''}</small></h1>
-    {gid && <p><AskLink who={gid} q={`What does ${symbol} do, and does ${personName(gid)}'s DNA show anything notable in it?`} label="Ask AI about this gene" /></p>}
+    <p>{gid && <AskLink who={gid} q={`What does ${symbol} do, and does ${personName(gid)}'s DNA show anything notable in it?`} label="Ask AI about this gene" />}{' '}
+      {info.chrom && <Chip target={`gene:${symbol}`} label={`See it on chromosome ${info.chrom}, down to the DNA letters`} genome={gid} name={symbol} />}</p>
     <Summary info={info} fallback={hidden || needs(g.neighbours_sensitive) ? '' : g.summary} />
     <GeneTrack g={g} vs={hidden ? [] : mine} />
     <div className="grid">
@@ -100,7 +103,7 @@ function GwasTable({ rows }) {
   // copies at the APOE locus (e.g. rs429358/rs7412 under any lipid trait) or for dementia traits need the APOE opt-in
   const masked = r => needs(false, apoeLocus(r.chrom, r.pos) || apoeTrait(r.trait || r.efo_label));
   return <><div className="scroll"><table><thead><tr><th>Trait</th><th>Variant</th><th>Risk allele</th><th>Your copies</th><th>Effect</th><th>p-value</th><th>Study</th></tr></thead><tbody>
-    {asList(rows).slice(0, 200).map((r, i) => <tr key={i}><td>{r.trait || r.efo_label}</td><td className="mono">{r.litvar ? <Ext href={r.litvar}>{r.rsid}</Ext> : r.rsid}</td><td className="mono">{r.risk_allele}</td>
+    {asList(rows).slice(0, 200).map((r, i) => <tr key={i}><td>{r.trait || r.efo_label}</td><td className="mono">{r.litvar ? <Ext href={r.litvar}>{r.rsid}</Ext> : r.rsid} <Chip target={site(r)} name={r.rsid || `${r.chrom}:${r.pos}`} /></td><td className="mono">{r.risk_allele}</td>
       <td>{masked(r) ? <small className="muted">hidden (APOE opt-in)</small> : <>{r.risk_count ?? '—'}{r.note && <> <small className="muted">{r.note}</small></>}</>}</td>
       <td>{r.or_beta ?? ''}</td><td>{r.p_value ?? ''}</td>
       <td>{r.url && <Ext href={r.url}>{(r.author || 'study') + (r.year ? ' ' + r.year : '')}</Ext>}</td></tr>)}</tbody></table></div>
@@ -129,7 +132,7 @@ export function ConditionPage({ args: [cid], q }) {
       {asList(info.synonyms).length > 0 && <p className="muted adv">Also known as: {asList(info.synonyms).slice(0, 12).join('; ')}</p>}
       <h2>Genes linked to this condition</h2>
       {genes.length ? <div className="scroll"><table><thead><tr><th>Gene</th><th>Evidence (GenCC)</th><th>Inheritance</th><th>{who}</th></tr></thead><tbody>
-        {genes.map((x, i) => <tr key={i}><td><a href={`#/gene/${x.symbol}?genome=${encodeURIComponent(gid)}`}>{x.symbol}</a> <small className="muted">{x.name || ''}</small></td>
+        {genes.map((x, i) => <tr key={i}><td><a href={`#/gene/${x.symbol}?genome=${encodeURIComponent(gid)}`}>{x.symbol}</a> <Chip target={`gene:${x.symbol}`} genome={gid} name={x.symbol} /> <small className="muted">{x.name || ''}</small></td>
           <td>{x.gencc ? <Gencc cls={x.gencc} rank={x.rank} /> : <span className="muted">—</span>}</td><td>{x.moi || ''}</td>
           <td>{lockOf(x) ? <small className="muted">hidden</small> : x.status ? <Badge kind={(STATUS[x.status] || [x.status, ''])[1]}>{(STATUS[x.status] || [x.status])[0]}</Badge> : ''}</td></tr>)}
       </tbody></table></div> : <p className="muted">No curated genes; see genome-wide associations below.</p>}
@@ -137,31 +140,6 @@ export function ConditionPage({ args: [cid], q }) {
       {lock ? <><Gate k={lock} nested />{!hidden && items.length > 0 && <VariantTable vs={items} />}</> : <VariantTable vs={items} />}
       {asList(c.gwas?.items).length > 0 && !hidden && <><h2>Genome-wide association signals</h2><GwasTable rows={c.gwas.items} /></>}
       <p className="footnote">Read more: {links(c.links)}</p>
-    </>;
-  }}</Loaded>;
-}
-
-export function RegionPage({ args: [loc], q }) {
-  useApp();
-  const gid = useGenome(q), m = loc.match(/^(\w+):(\d+)-(\d+)$/), health = consented('health');
-  const s = useLoad(async () => {
-    if (!m) return null;
-    const r = await api(`/region?genome=${encodeURIComponent(gid)}&chrom=${m[1]}&start=${m[2]}&end=${m[3]}`);
-    // gene sensitivity is not in this response: look it up per gene (public, no genome), treating a window with many
-    // genes as sensitive. While anything could be hidden, the variant count (in the summary) is withheld and the gate
-    // shown whatever was found, so neither reveals what the person carries.
-    const syms = asList(r.genes).map(g => g.symbol);
-    const sens = !health && syms.length > 0 && (syms.length > 8
-      || (await Promise.all(syms.map(x => api(`/gene/${encodeURIComponent(x)}`).then(g => g.sensitive, () => true)))).some(Boolean));
-    return { r, sens };
-  }, [loc, gid, health]);
-  if (!m) return <div className="empty">Use a region like 7:117480000-117670000.</div>;
-  return <Loaded s={s}>{({ r, sens }) => {
-    const lock = needs(sens, apoeLocus(m[1], +m[2], +m[3])), items = asList(r.items).filter(v => !needs(v.sensitive, apoeLocus(v.chrom, v.pos)));
-    return <>
-      <h1>Region {loc}</h1>{!lock && <p className="lead">{r.summary || ''}</p>}
-      <p>{asList(r.genes).length ? <Join items={r.genes.map(g => <a href={`#/gene/${g.symbol}?genome=${encodeURIComponent(gid)}`}>{g.symbol}</a>)} /> : <span className="muted">No genes here.</span>}</p>
-      {lock ? <><Gate k={lock} nested />{items.length > 0 && <VariantTable vs={items} />}</> : <VariantTable vs={items} />}
     </>;
   }}</Loaded>;
 }

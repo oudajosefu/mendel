@@ -1,14 +1,17 @@
-// The shell: top bar, Access menu, sections, the page for the current #/ address, toasts and chart tooltips.
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+// The shell: top bar, Access menu, sections, the page for the current #/ address, toasts, chart tooltips and the
+// chromosome view's quick look.
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { Access, AccessButton } from './access.jsx';
 import { Tip } from './figures.jsx';
-import { S, MODULES, boot, choosePerson, person, store, useApp } from './store.js';
+import { S, MODULES, boot, choosePerson, person, setAdvanced, useApp } from './store.js';
 import { Boundary } from './ui.jsx';
+import { QuickLook } from './viewer.jsx';
 import { AboutPage, AddPage, Home } from './pages/home.jsx';
 import { DataPage, ModulePage, Overview } from './pages/person.jsx';
 import { FamilyPage } from './pages/family.jsx';
 import { CouplePage } from './pages/couple.jsx';
-import { ConditionPage, ExplorePage, GenePage, RegionPage } from './pages/explorer.jsx';
+import { ConditionPage, ExplorePage, GenePage } from './pages/explorer.jsx';
+import { ChromosomesPage } from './pages/chromosomes.jsx';
 import { AskPage } from './pages/ask.jsx';
 
 // #/ addresses (the part before any ?query) and their pages, which get the address's decoded parts (args) and its query (q)
@@ -24,7 +27,8 @@ const ROUTES = [
   [/^#\/explore$/, ExplorePage],
   [/^#\/gene\/(.+)$/, GenePage],
   [/^#\/condition\/(.+)$/, ConditionPage],
-  [/^#\/region\/(.+)$/, RegionPage],
+  [/^#\/chromosomes$/, ChromosomesPage],
+  [/^#\/(?:chromosomes|region)\/(.+)$/, ChromosomesPage],  // #/region: links from before the chromosome view
   [/^#\/ask$/, AskPage],
 ];
 const decode = x => { try { return decodeURIComponent(x); } catch { return x; } };
@@ -39,7 +43,7 @@ function Page() {
 }
 
 function Nav() {
-  const p = person(), h = S.hash, cur = /^#\/(gene|condition|region)\//.test(h) ? '#/explore' : h;
+  const p = person(), h = S.hash, cur = /^#\/(gene|condition)\//.test(h) ? '#/explore' : /^#\/(chromosomes|region)\b/.test(h) ? '#/chromosomes' : h;
   const link = (href, label) => {
     const on = cur === href || (href !== '#/' && cur.startsWith(href + '?'));
     return <a key={href} href={href} className={on ? 'on' : undefined} aria-current={on ? 'page' : undefined}>{label}</a>;
@@ -48,7 +52,7 @@ function Nav() {
     <div className="group">Overview</div>{link('#/', 'Home')}
     {p && <><div className="group">{p.name}</div>{link(`#/p/${p.id}`, 'Summary')}
       {MODULES.map(([k, label]) => link(`#/p/${p.id}/${k}`, label))}{link(`#/p/${p.id}/data`, 'Data & quality')}</>}
-    <div className="group">Explore</div>{link('#/ask', 'Ask AI')}{link('#/explore', 'Genome explorer')}{link('#/family', 'Family')}{link('#/couple', 'Couple planner')}
+    <div className="group">Explore</div>{link('#/ask', 'Ask AI')}{link('#/explore', 'Genome explorer')}{link('#/chromosomes', 'Chromosomes')}{link('#/family', 'Family')}{link('#/couple', 'Couple planner')}
     <div className="group">Mendel</div>{link('#/add', 'Add a genome')}{link('#/about', 'Privacy & sources')}
   </nav>;
 }
@@ -56,8 +60,7 @@ function Nav() {
 export default function App() {
   useApp();
   const main = useRef();
-  const [adv, setAdv] = useState(() => store.get('advanced') === '1');
-  useEffect(() => { document.body.classList.toggle('advanced', adv); }, [adv]);
+  useEffect(() => { document.body.classList.toggle('advanced', S.advanced); }, [S.advanced]);
   useEffect(() => { boot(); }, []);
   // a new page starts at the top, and the keyboard and screen readers move to it, unless the page focused a field
   // itself or the focus is on the header's person or in the Access menu
@@ -88,7 +91,7 @@ export default function App() {
       <span className="spacer" />
       <AccessButton />
       <label className="switch" title="Show technical details for genetics professionals">
-        <input type="checkbox" id="advanced" checked={adv} onChange={e => { setAdv(e.target.checked); store.set('advanced', e.target.checked ? '1' : '0'); }} /> Advanced view</label>
+        <input type="checkbox" id="advanced" checked={S.advanced} onChange={e => setAdvanced(e.target.checked)} /> Advanced view</label>
       <span className="local" title="All analysis runs on this computer. Genomes are never uploaded anywhere.">● Private · runs locally</span>
     </header>
     <Access />
@@ -100,5 +103,6 @@ export default function App() {
     </div>
     {S.toasts.map(t => <div key={t.id} className="toast">{t.msg}</div>)}
     <Tip />
+    <QuickLook />
   </>;
 }

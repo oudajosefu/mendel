@@ -6,7 +6,7 @@
 >
 > **Provenance.** This report synthesises nine research sweeps (commercial landscape; clinical reporting; carrier and couple risk; pharmacogenomics; ancestry, relatedness and traits; polygenic scores and the knowledge base; open-source tool stack; technical feasibility on these files and a typical laptop; UX, ethics and privacy), a critic pass that raised six gaps and seven contradictions, and five follow-up investigations that resolved them (reference FASTA; zero-coverage semantics; hom-ref certification threshold; licensing of Illumina special-locus callers at their release tags; GenePeeks/Ancestry offspring-simulation patents). **No genome data was opened to write it.** Everything said about the test family's files comes from a read-only inspection summary, and several checks must still be run locally (§3.10, §12). Web-search budgets ran out during several sweeps; affected facts were verified by fetching primary sources directly, and anything that could not be confirmed is marked *unverified*. Nothing here is medical or legal advice.
 
-**Contents** — 1 Executive summary · 2 Market and science · 3 Data inventory · 4 Feature catalogue · 5 Couple/offspring science and design · 6 Knowledge base and licensing · 7 UX, ethics, privacy · 8 Architecture and tool stack · 9 Roadmap · 10 Validation plan · 11 Risks · 12 Open questions · References
+**Contents** — 1 Executive summary · 2 Market and science · 3 Data inventory · 4 Feature catalogue · 5 Couple/offspring science and design · 6 Knowledge base and licensing · 7 UX, ethics, privacy · 8 Architecture and tool stack · 9 Roadmap · 10 Validation plan · 11 Risks · 12 Open questions · 13 Chromosome view · References
 
 ## How to read this report
 - **Evidence grade** (the science behind the *feature*, not our implementation): **Strong** = guideline-backed or replicated clinical evidence; **Moderate** = consistent research evidence with real limits (ancestry transfer, penetrance, assay limits); **Weak** = small effects, inconsistent findings or mostly marketing; **None**.
@@ -924,6 +924,89 @@ The 23andMe-format file vs the WGS after liftover (expect near-perfect concordan
 14. Which laboratory (and CLIA number) sequenced the samples; can it issue confirmations or provide BAM/CRAM and the heteroplasmy VCF?
 15. Counselling resources and counsellor directories outside the US and Canada, including in Arabic.
 
+## 13. Chromosome view: research and design
+*Added 2026-11-12. Three research sweeps (genome-browser conventions; ideograms, chromosome copies and chromatids; explaining a genome to lay readers, and accessibility) read the documentation and public source code of the tools named below and the literature cited. Numbers taken from source code are the defaults on each project's main branch that day. No user testing has been done yet (§13.11).*
+
+**What was asked for.** A view of the genome as chromosomes that magnifies: any chromosome, any part of it, either copy of it, down to a window of DNA letters of a chosen size, shown professionally or in plain words, and reachable from wherever Mendel names a gene or a variant, Ask AI's answers included.
+
+### 13.1 Why Mendel draws its own
+The established browsers (UCSC, Ensembl, IGV and igv.js, JBrowse 2, NCBI's Sequence Viewer, gnomAD) share one grammar: zoom buttons, drag to pan, a rubber band on the ruler, one location box, an ideogram with a box for the current window, and tracks that change with depth [295]–[300]. They are built for people who already read tracks. In the one large study of lay users, a zoomable display scored worst for comprehension (4.63 of 10, against 6.30 for a flat overview; n = 731): "zoomability might compromise understandability" [306]; ten clinical geneticists hit 193 usability issues in tools of this kind, mostly layout and navigation (abstract only) [350], and testers of a genome browser could not predict what a click would do [309]. Published guidance asks for overview first, details on demand, plain language for lay reports, no good/bad colour coding and no lag [303][307][308].
+
+igv.js (MIT) remains the drop-in if a full track browser is ever wanted (§4.9), but it has no lay presentation, no path from a karyotype to the letters, no link to Mendel's results or opt-ins, and it would be the first library the UI bundles besides React. The chromosome view is therefore native (`mendel/chromosomes.py`, `web/src/viewer.jsx`): the shared grammar, plus captions, named depths and a table for everything drawn.
+
+### 13.2 Navigation
+| Decision | Basis |
+|---|---|
+| Zoom in steps of ×2; move in steps of 40% of the window | IGV, igv.js, JBrowse 2, NCBI and both Ensembl sites step ×2; UCSC and gnomAD offer 1.5×/3×/10× [295][296][297][300] |
+| Four named depths (whole chromosome, neighbourhood of 2 Mb, one gene, DNA letters) beside the zoom buttons | From 250 Mb to 100 letters is 21 doublings; learners lose track of scale below the visible and experts bridge it with landmarks (abstract only) [351]; UCSC binds keys 1–6 to fixed window sizes [295] |
+| Drag pans; Shift+drag picks a stretch; double-click zooms in | IGV and UCSC [295][296] |
+| Ctrl/⌘+wheel and pinch zoom; a plain wheel scrolls the page; a sideways wheel pans | JBrowse 2's default, after its own design record found a wheel with two meanings confusing [300][301]; scroll hijacking disoriented most participants in NN/g's study [302]. UCSC, classic Ensembl and igv.js have no wheel zoom |
+| Arrow keys move, + and − zoom, Home shows the whole chromosome, only while the view has focus | Leaflet, Google Maps and IGV use arrows and +/−; WCAG 2.1.4 forbids page-wide single-key shortcuts [345] |
+| Buttons for everything a drag does | WCAG 2.5.7: a keyboard alternative alone is not enough [345] |
+| Smallest window 40 letters | IGV and igv.js stop at 40 bp, the new Ensembl at 30 [297] |
+| One box that takes a gene, an rsID, a band (7q31.2), a chromosome or a position (7:117,559,590, 7:117.2M-117.7M) | IGV, JBrowse 2 and UCSC accept ranges with commas, symbols and, for JBrowse, k/M suffixes [296][300] |
+| A move is eased over 260 ms, with the span eased geometrically; no animation under `prefers-reduced-motion` | Scaling and panning large objects are vestibular triggers (WCAG 2.3.3) [345] |
+
+### 13.3 Staying oriented
+Below chromosome scale, track browsers lose the reader's sense of place, and few link views at several scales [303][304]. The view therefore keeps the whole chromosome on screen with a box for the window (UCSC, IGV and igv.js draw the same red box; in IGV it can be dragged [295][296]), a trail of crumbs (All chromosomes › Chromosome 7 › band q31.2 › CFTR), and the locus with its size (`7:117,287,120-117,715,971 · 429 kb`, the UCSC form). The simple view adds one fixed ruler for the imagination, since people judge relative size better than absolute size [351]: at 1 mm per letter the genome is about 3,100 km, chromosome 1 about 249 km, a median gene 26 m and a median exon 13 cm (computed from [341][342]).
+
+### 13.4 What each depth carries
+Thresholds are set by what a window can hold and by the pixel sizes at which other browsers switch [298][310][311]:
+
+| Window | Carries | Compare |
+|---|---|---|
+| Any width | Protein-coding genes (their density while there are more than 60), the person's result marks | UCSC falls back to density above 250 rows [295] |
+| ≤ 5 Mb | Every named gene | |
+| ≤ 3 Mb | Exon structures; variants that change a protein or are classified in ClinVar, over a density of all of them; ClinVar's pathogenic records; GWAS Catalog sites; SV calls | igv.js draws a VCF up to 1 Mb, IGV up to 100 kb [299] |
+| ≤ 400 kb | Every variant, in a lane per copy; how well each stretch was read; difficult regions | |
+| ≤ 12 kb | The reference letters and the codons of the MANE transcripts | IGV shows sequence below 2 bp per pixel [310] |
+| Drawn at ≥ 1 px per letter | Base tiles; from 9 px, the letters themselves | Letters at ≥ 8 px (IGV), ≥ 10 px (igv.js), ≥ 12 px (JBrowse 2) [298][310][311] |
+
+Gosling's authors criticise tracks that go blank with a "zoom in" message and replace them with summaries [305]. Mendel follows them between 400 kb and 3 Mb (a density), but shows no density of a person's variants at chromosome scale: it would outline their runs of homozygosity, which are opt-in (§7.6). There the track says that variants appear from 3 Mb and zooms on a click.
+
+### 13.5 The DNA letters
+* **Layout.** Lines of a multiple of ten letters with the position above every tenth, as GenBank and Ensembl's text views number them [313]. Rows: the amino acids, the reference, in the professional view its complement, the person's copies, and what is known at each position. Codons are shaded alternately with the amino acid under the middle letter, the start green and stops red: Ensembl's cDNA view, IGV and UCSC all do this [310][313]. The translation is Mendel's own (`chromosomes.codons`, standard and vertebrate mitochondrial codes), checked against known protein starts on both strands.
+* **Strand.** The letters stay on the forward strand, where rsIDs and GWAS alleles are reported; a gene on the reverse strand shows an arrow, and the professional view can flip the display (IGV flips, JBrowse 2 and NCBI draw both strands [296][300]).
+* **Colour.** The classic green A, blue C, orange G, red T fail readers with deuteranopia: IGV's G and T become the same olive (CIEDE2000 difference 0.7 under simulation), and no published palette clears 3:1 against both white and near-black (computed; igv.js ships two colour-blind sets [312]). Mendel uses Okabe–Ito hues that stay at least 20 apart under deuteranopia and pass 4.5:1 as text: on light `#00805C` `#0072B2` `#1A1A1A` `#C24E00`, on dark `#009E73` `#56B4E9` `#F0E442` `#D55E00` (A, C, G, T; G is black on light as in Sanger traces, yellow on dark). Untested with users. The letter is always printed; colour is the second cue (§7.11).
+* **The person's letters.** Greyed where they match the reference (a dot in the professional view, as alignment viewers do), a tile in the letter's colour where they differ, a dash for a deleted letter, a "+" for inserted ones, hatched where nothing was read. This is the four-state model of §3.2 at single-letter scale.
+
+### 13.6 Variants, copies and what is not known
+* **Zygosity is drawn twice**, by position and by size: a mark across both lanes is on both copies, a mark in one lane is on that copy. IGV and igv.js use colour alone (dark blue heterozygous, cyan homozygous) [299].
+* **Phase.** Short reads do not show which copy carries a heterozygous variant: "one does not directly observe which of the two parental chromosomes ... a particular allele falls on" [325]. JBrowse 2 splits calls into haplotype rows only when they are phased and paints unphased ones black [315]; consumer tools label the two copies neutrally until a parent is identified, say that the order is arbitrary and grey what is unassigned (AncestryDNA "Parent 1/Parent 2", 23andMe, FamilyTreeDNA) [326][327][328]. Mendel draws an unphased heterozygous variant astride the two lanes, paler, and in the letters as a boxed pair, and says in words that which copy is not known. Where both parents are in Mendel and family comparisons are unlocked, a variant is traced to the copy from the father or the mother only if that parent was seen to carry it and the other could not have passed it on (`chromosomes.origin`); ruling one parent out is not seeing it in the other.
+* **Colour.** The professional view uses gnomAD's four classes (predicted loss of function, protein-altering, synonymous, other) [314]. The simple view uses one neutral colour, a second for ClinVar's disease-causing classifications and a dot for anything that changes a protein: lay reports should avoid colour that reads as good or bad [307].
+* **What is known.** ClinVar's records are triangles, filled where carried; GWAS sites are diamonds, filled where the person has the reported allele. Each opens a card that keeps apart what the database says, what the person has and whether the position was read.
+
+### 13.7 Chromosomes, copies and chromatids
+The pictures must not teach anything wrong, and this is where pictures most often do:
+
+* A person has two homologous copies of each autosome, one from each parent [321]. The X shape is something else: one chromosome that has been copied before a cell divides, its two halves (sister chromatids) identical and joined at the centromere [321]. Both halves come from the same parent. Chromosomes are not even visible when a cell is not dividing [322].
+* Only 33% of biology students knew that a replicated chromosome carries one parent's information [323]; 74% of 35 undergraduates drew chromosomes as X shapes and most misread chromosome diagrams (preprint) [324].
+* Sequencing cannot tell sister chromatids apart and need not: they are one molecule, copied.
+
+So Mendel draws each chromosome as a rod with a waist, once per copy the person has: two for the autosomes, one X and one Y for a male, two X for a female, with the mitochondrial DNA apart and not to scale. "Show as copied chromosomes" turns each rod into its two sister chromatids, leaning apart from the centromere, with the explanation beside it; choosing a chromatid follows its copy and says that its sister is identical. A chromatid is never offered as something with variants of its own.
+
+Special cases: a male's X and Y are single copies outside the pseudo-autosomal regions (PAR1 X:10,001–2,781,479, PAR2 X:155,701,383–156,030,895 [329]); mitochondrial DNA is in hundreds to thousands of copies per cell, so a variant there is a share of copies, which these files do not measure (README, Limitations); GRCh38 has almost no sequence for the short arms of chromosomes 13, 14, 15, 21 and 22 or for the large heterochromatin blocks (1q12, 9q12, 16q11.2, Yq12), which therefore show as not read.
+
+### 13.8 The band table
+`mendel/data/cytobands.json` holds the 862 bands of chromosomes 1–22, X and Y from UCSC's hg38 `cytoBand` table [316], which UCSC built from NCBI's ISCN 850-band ideogram (`ideogram_9606_GCF_000001305.14_850_V1`; the rows are identical) [319]. UCSC: "All the files and tables in this directory are freely usable for any purpose" [316], and for its tables in general "No license is needed" [317]; NCBI: information "created by or for the US government on this site is within the public domain", with acknowledgement requested [318]. Ideogram.js (CC0) and igv.js (MIT) ship the same rows [320]. Band edges are approximate (every boundary is a multiple of 100 kb), so the view names bands but never presents an edge as exact. Dark bands are AT-rich, gene-poorer, late-replicating stretches, the same in everyone, not genes [330]; a band name is an address read outwards from the centromere (7q31.2: chromosome 7, long arm, region 3, band 1, sub-band 2) [331]. The two `acen` bands are drawn as wedges that meet (UCSC, Ideogram.js); `gvar` and `stalk` are hatched as well as tinted, so they do not rest on colour alone.
+
+### 13.9 Plain words
+* **A trail, not a metaphor.** In interviews with 62 adults only about a third of answers placed genes in every cell, and in 500 student essays 55.6% held a misconception, such as using gene, DNA and chromosome interchangeably or assuming one gene per trait [332][333]. The crumbs keep the nesting on screen, and the first caption says this DNA is in nearly every cell.
+* **"Instructions", not "blueprint".** The blueprint metaphor produced stronger essentialist beliefs than "instructions" (n = 324, abstract) [334]; people treat genetic causes as fixed and all-or-nothing [335]. No metaphor removes this, so limits are stated outright, beside the variant (§7.2).
+* **"Variant", "reference".** ACMG/AMP recommend "variant" because "mutation" implies harm [336]. The reference is "not the DNA sequence of a single person" [337]: about 70% of it came from one donor, and at about 2 million positions it carries the less common letter [338]. The rows are labelled Reference and with the person's name, never "normal".
+* **Normalising first.** A typical genome differs from the reference at 4.1–5.0 million sites and carries 149–182 protein-truncating variants [339]; NHGRI and MedlinePlus both say most variants have no effect [340]. The caption at variant depth says so before any single variant is shown.
+* **Captions over tours.** Tutorials are skipped and do not improve performance; contextual help does [343]. A "What am I looking at?" caption changes with the depth, with a glossary paraphrased from NHGRI's Talking Glossary and MedlinePlus Genetics (both US government works).
+* **One tool, two presentations.** Progressive disclosure helps both novices and experts when the route to more is obvious, and a mode must show which state it is in [343]. Simple and Professional are the app's existing Advanced switch, shown in the viewer as a two-way control; they differ in how much is shown, never in the facts (positions, counts, classifications).
+
+### 13.10 Accessibility
+The drawings are groups with labelled, focusable marks, not `role="img"`, which hides interactive children [344]; marks take focus only while there are few of them, as Chartability advises against one tab stop per mark, and every variant in view is in a table under the drawing [344][347]. Targets are at least 24 px except dense data marks (WCAG 2.5.8) [345]. The quick look is a native modal `<dialog>`: the page behind it is inert, Esc closes it and focus returns to the control that opened it; focus lands on its heading, not its first button [346]. Because a modal dialog makes the rest of the page inert, an unlock is asked for inside the viewer rather than in the top bar's Access menu.
+
+### 13.11 Open
+* No one outside the project has used the view. Borrow §7.1's target (90% comprehension of each key limit) and test with at least three users of mixed skill [309].
+* The base palette and the stain colours are computed, not tested with colour-blind readers.
+* The agents could not verify: wheel behaviour in IGV desktop and NCBI's viewer; the conventional reading of `gvar`; whether ISCN's publisher claims rights over band names.
+* Not built: phase for a parent from their children; long-read or statistical phasing; other languages (§7.11).
+
 ## References
 Accessed or verified between 2026-10 and 2026-11-03 unless noted. Patent Gazette URLs (`weekNN`) are reused every year; cite them by volume and page.
 
@@ -1246,3 +1329,63 @@ Accessed or verified between 2026-10 and 2026-11-03 unless noted. Patent Gazette
 292. ExpansionHunter usage documentation. https://raw.githubusercontent.com/Illumina/ExpansionHunter/master/docs/03_Usage.md
 293. Steitz BD et al. Perspectives of patients receiving test results via online portals. JAMA Netw Open 2023. https://doi.org/10.1001/jamanetworkopen.2023.3572
 294. 23andMe — Wikipedia (breach and bankruptcy chronology; secondary source). https://en.wikipedia.org/wiki/23andMe
+
+**Chromosome view** (accessed 2026-11-11 and 2026-11-12)
+295. UCSC Genome Browser source (kent) — hgTracks.c: zoom steps, keys, density fallback. https://github.com/ucscGenomeBrowser/kent/blob/master/src/hg/hgTracks/hgTracks.c
+296. IGV desktop user guide — navigation. https://igv.org/doc/desktop/UserGuide/navigation/
+297. IGV source — ReferenceFrame.java (zoom step, minimum window). https://github.com/igvteam/igv/blob/main/src/main/java/org/igv/ui/panel/ReferenceFrame.java
+298. igv.js source — sequenceTrack.js. https://github.com/igvteam/igv.js/blob/master/js/sequenceTrack.js
+299. igv.js source — variantTrack.js. https://github.com/igvteam/igv.js/blob/master/js/variant/variantTrack.js
+300. JBrowse 2 — basic usage. https://jbrowse.org/jb2/docs/user_guides/basic_usage/
+301. JBrowse 2 — ADR-027, wheel input semantics. https://github.com/GMOD/jbrowse-components/blob/main/agent-docs/architecture-decision-records/adr-027-wheel-input-semantics.md
+302. Nielsen Norman Group — Scrolljacking 101. https://www.nngroup.com/articles/scrolljacking-101/
+303. Nusrat S, Harbig T, Gehlenborg N. Tasks, techniques, and tools for genomic data visualization. 2019. https://pmc.ncbi.nlm.nih.gov/articles/PMC6876635/
+304. Goodstadt M, Marti-Renom MA. Challenges for visualizing three-dimensional data in genomic browsers. 2017. https://pmc.ncbi.nlm.nih.gov/articles/PMC5638070
+305. L'Yi S et al. Gosling: a grammar-based toolkit for scalable and interactive genomics data visualization. 2021. https://pmc.ncbi.nlm.nih.gov/articles/PMC8826597/
+306. Shaer O et al. Informing the design of direct-to-consumer interactive personal genomics reports. 2015. https://pmc.ncbi.nlm.nih.gov/articles/PMC4526936/
+307. Farmer GD et al. Recommendations for designing genetic test reports to be understood by patients and non-specialists. 2020. https://pmc.ncbi.nlm.nih.gov/articles/PMC7316722/
+308. Durant E et al. Ten simple rules for developing visualization tools in genomics. 2022. https://pmc.ncbi.nlm.nih.gov/articles/PMC9648702/
+309. Greiner K, Taylor J. Usability evaluation of a genome browser (poster, 2006). https://escholarship.org/uc/item/7hq4181f
+310. IGV source — SequenceRenderer.java; user guide — sequence track. https://github.com/igvteam/igv/blob/main/src/main/java/org/igv/renderer/SequenceRenderer.java
+311. JBrowse 2 source — LinearReferenceSequenceDisplay. https://github.com/GMOD/jbrowse-components/blob/main/plugins/sequence/src/LinearReferenceSequenceDisplay/model.ts
+312. igv.js source — nucleotideColors.js. https://github.com/igvteam/igv.js/blob/master/js/util/nucleotideColors.js
+313. Ensembl webcode (release 116) — TranscriptSeq.pm, TextSequence.pm. https://github.com/Ensembl/ensembl-webcode/blob/release/116/modules/EnsEMBL/Web/Component/Transcript/TranscriptSeq.pm
+314. gnomAD browser source — VariantTrack.tsx (consequence categories). https://github.com/broadinstitute/gnomad-browser/blob/main/browser/src/VariantList/VariantTrack.tsx
+315. JBrowse 2 source — getPhasedColor.ts. https://github.com/GMOD/jbrowse-components/blob/main/plugins/variants/src/shared/getPhasedColor.ts
+316. UCSC — hg38 database downloads: cytoBand.txt.gz and README.txt. https://hgdownload.soe.ucsc.edu/goldenPath/hg38/database/README.txt
+317. UCSC Genome Browser — licence page. https://genome.ucsc.edu/license/
+318. NCBI — website and data usage policies. https://www.ncbi.nlm.nih.gov/home/about/policies/
+319. UCSC — hg38 build notes (cytoBand from NCBI's ideogram file). https://github.com/ucscGenomeBrowser/kent/blob/master/src/hg/makeDb/doc/hg38/hg38.txt
+320. Ideogram.js (CC0). https://github.com/eweitz/ideogram
+321. NHGRI Talking Glossary — Chromosome; Chromatid. https://www.genome.gov/genetics-glossary/Chromosome ; https://www.genome.gov/genetics-glossary/Chromatid
+322. MedlinePlus Genetics — What is a chromosome? https://medlineplus.gov/genetics/understanding/basics/chromosome/
+323. Students' understanding of chromosomes in meiosis (33% knew a replicated chromosome carries one parent's information). https://pmc.ncbi.nlm.nih.gov/articles/PMC3516798/
+324. Interview study of how undergraduates draw and read chromosomes (preprint, 2024). https://pmc.ncbi.nlm.nih.gov/articles/PMC11463503
+325. Browning SR, Browning BL. Haplotype phasing: existing methods and new developments. 2011. https://pmc.ncbi.nlm.nih.gov/articles/PMC3217888/
+326. AncestryDNA — Chromosome Painter. https://help.ancestry.com/hc/en-us/articles/53933269863699-Chromosome-Painter
+327. 23andMe — Parental inheritance and family phasing. https://support.23andme.org/hc/en-us/articles/42958362724119-Parental-Inheritance-and-Family-Phasing
+328. FamilyTreeDNA — Chromosome painter guide. https://help.familytreedna.com/hc/en-us/articles/4405775422223-Chromosome-Painter-Chromosome-Painting-View-Guide
+329. NCBI — GRCh38.p14 assembly regions (pseudo-autosomal regions). https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/001/405/GCF_000001405.40_GRCh38.p14/GCF_000001405.40_GRCh38.p14_assembly_regions.txt
+330. Niimura Y, Gojobori T. In silico chromosome staining: reconstruction of Giemsa bands from the whole human genome sequence. 2002. https://pmc.ncbi.nlm.nih.gov/articles/PMC117385/
+331. MedlinePlus Genetics — How do geneticists indicate the location of a gene? https://medlineplus.gov/genetics/understanding/howgeneswork/genelocation/
+332. Interview study of 62 US adults' understanding of genes. https://pmc.ncbi.nlm.nih.gov/articles/PMC3832055
+333. Analysis of 500 student essays on genetics (misconceptions). https://pmc.ncbi.nlm.nih.gov/articles/PMC2278104/
+334. Defining genes using "blueprint" versus "instruction" metaphors (abstract). https://pure.psu.edu/en/publications/defining-genes-using-blueprint-versus-instruction-metaphors-effec/
+335. Dar-Nimrod I, Heine SJ. Genetic essentialism: on the deceptive determinism of DNA. 2011. https://pmc.ncbi.nlm.nih.gov/articles/PMC3394457
+336. Richards S et al. Standards and guidelines for the interpretation of sequence variants (ACMG/AMP). 2015. https://pmc.ncbi.nlm.nih.gov/articles/PMC4544753/
+337. NHGRI Talking Glossary — Human Genome Reference Sequence. https://www.genome.gov/genetics-glossary/Human-Genome-Reference-Sequence
+338. Ballouz S, Dobin A, Gillis JA. Is it time to change the reference genome? 2019. https://pmc.ncbi.nlm.nih.gov/articles/PMC6688217/
+339. The 1000 Genomes Project Consortium. A global reference for human genetic variation. 2015. https://pmc.ncbi.nlm.nih.gov/articles/PMC4750478/
+340. NHGRI — Human genomic variation fact sheet; MedlinePlus Genetics — Do all gene variants affect health? https://www.genome.gov/about-genomics/educational-resources/fact-sheets/human-genomic-variation
+341. GENCODE — human statistics (19,442 protein-coding genes, release 50). https://www.gencodegenes.org/human/stats.html
+342. Piovesan A et al. Human protein-coding genes and gene feature statistics in 2019. https://pmc.ncbi.nlm.nih.gov/articles/PMC6549324/
+343. Nielsen Norman Group — Progressive disclosure; Modes; Onboarding tutorials; Tooltip guidelines. https://www.nngroup.com/articles/progressive-disclosure/
+344. W3C — WAI-ARIA Graphics Module; WAI tutorial on complex images. https://www.w3.org/TR/graphics-aria-1.0/ ; https://www.w3.org/WAI/tutorials/images/complex/
+345. W3C — Understanding WCAG 2.2 (1.4.1, 1.4.11, 2.1.4, 2.3.3, 2.5.7, 2.5.8). https://www.w3.org/WAI/WCAG22/Understanding/
+346. W3C — ARIA Authoring Practices: modal dialog pattern. https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/
+347. Chartability — POUR-CAF heuristics. https://chartability.github.io/POUR-CAF/
+348. Wikimedia — Page Previews A/B tests (2017–18). https://www.mediawiki.org/wiki/Page_Previews/2017-18_A/B_Tests
+349. Venkatesan A et al. SciLite: a platform for displaying text-mined annotations. 2017. https://www.ncbi.nlm.nih.gov/pmc/articles/PMC5527546/
+350. Shyr C et al. Usability study of clinical exome analysis software (abstract). 2014. https://dspace.library.uvic.ca/items/a5483edc-4c0f-436e-a2b2-5e0e78896b04/full
+351. Conceptions of scale and scaling: the expert-novice continuum (abstract). https://istardb.org/aerpublications/conceptions-of-scale-and-scaling-the-expert-novice-continuum/
+352. Hyperlinks and reading behaviour: press summary of an eye-tracking study. https://www.eurekalert.org/news-releases/559641

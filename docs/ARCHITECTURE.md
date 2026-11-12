@@ -53,8 +53,9 @@ mendel/
   server.py      ThreadingHTTPServer on 127.0.0.1, JSON API, static files, uploads
   api.py         feature routes (imports modules lazily)
 web/             the UI: React in src/ (App.jsx: shell and routes; pages/; access.jsx: opt-ins; ai.jsx: Ask AI's
-                 conversations; figures.jsx; md.js; store.js: the state outside React), built by Vite into dist/
-                 (committed, so running Mendel needs no Node.js; served by server.py)
+                 conversations; figures.jsx; chromosomes.jsx, viewer.jsx, viewer-detail.jsx: the chromosome view; md.js;
+                 store.js: the state outside React), built by Vite into dist/ (committed, so running Mendel needs no
+                 Node.js; served by server.py)
 data/            personal: genomes/<id>/{meta.json,input.vcf.gz,variants.vcf.gz,sv.vcf.gz,cnv.vcf.gz,results/*.json},
                  settings.json (the app's settings, core.settings(); Ask AI's keys stay in ai/settings.json)
 resources/       downloaded: ref/GRCh38.fa.gz, ensembl/*.gff3.gz, clinvar/, kb.sqlite, tools/
@@ -164,6 +165,46 @@ POST/DELETE require the header `X-Mendel: 1` (CSRF guard); the server rejects fo
 (DNS-rebinding guard) and listens on 127.0.0.1 only. Pages requested as `localhost` or `[::1]` are redirected to
 `127.0.0.1` (the API answers on all three): the browser keeps the opt-ins per address, and Ask AI sends them with
 each question.
+
+## Chromosome view
+
+`chromosomes.py` serves one person's genome as chromosomes; nothing is saved. In the UI, `chromosomes.jsx` holds the
+shared parts (the bands, the drawing of a chromosome and of the karyogram, and `Chip`, the button that names a place),
+`viewer.jsx` the viewer and `viewer-detail.jsx` what it says in words and the DNA letters. A viewer's state (the stretch
+in view, what is loaded and selected) lives in a controller outside React, as the store does: a drag changes it many
+times a second, and only the tracks follow every frame. It is drawn in two places: the Chromosomes page
+(`pages/chromosomes.jsx`: `#/chromosomes`, and `#/region`, which it replaced) and a quick look that opens over any page
+(`QuickLook`, a modal `<dialog>`: any element with `data-cv="<target>"` opens it, and `Chip` makes one).
+
+* **Bands.** `data/cytobands.json`: the 862 bands of chromosomes 1-22, X and Y (NCBI's ISCN 850-band ideogram as in
+  UCSC's hg38 `cytoBand` table), 1-based inclusive; the last band of a chromosome ends at its length.
+* **Marks** (`marks(g, unlocked)`): where the person's results sit, read from the result files: health findings and
+  risk alleles, carrier results, traits, medication genes, runs of homozygosity, the two lineages, and as context the
+  genes each panel screened. Results keyed by gene are placed with the `genes` table.
+* **A window** (`view()`, the explorer's envelope) carries what its width can hold: protein-coding genes at any width;
+  every named gene up to `CODING` (5 Mb); exon structures, the variants that change a protein or are classified in
+  ClinVar with a density of all of them, ClinVar's pathogenic records, GWAS sites with the person's risk-allele counts
+  and SV calls up to `KNOWN` (3 Mb); every variant, the stretches read confidently (`reads()`: PASS variant, reference
+  block with depth >= 8, or read without confidence) and GIAB's difficult regions up to `DETAIL` (400 kb); the
+  reference letters and the codons of the MANE transcripts (`codons()`, standard and mitochondrial code, either strand,
+  split by introns) up to `LETTERS` (12 kb). The page asks for the window it shows plus a margin at the same level.
+* **Copies.** `copies(g)` gives 2, 1 (a male's X and Y, mitochondrial DNA) or 0 (a female's Y) per chromosome. With
+  both parents in Mendel and `family` unlocked, each heterozygous variant gets `copy` 0 (paternal) or 1 (maternal) when
+  that parent was seen to carry it and the other could not have passed it on (`origin()`); otherwise it has none, and
+  the page draws it astride the two lanes. Sister chromatids are a drawing only: they are identical.
+* **Opt-ins.** The page sends the viewer's unlocks (`unlocked=health,apoe,roh,family`) and the server leaves out the
+  rest before answering: variants and ClinVar records in genes flagged sensitive (`health`) or at the APOE locus
+  (`apoe`), as on the gene page; GWAS sites and trait names under Ask AI's rules (`ai._open_sites`, `_open_traits`); marks
+  by their section; the density of a wide window where a gene is locked; the parents' ids. `locked` names the opt-ins
+  that could hide something in the window, from public facts only, and the summary gives no count while anything is
+  locked. A modal dialog makes the Access menu unreachable, so the viewer asks for an unlock itself, with the same notice.
+* **Finding a place** (`locate()`): a chromosome, a band or arm, a position or region, an rsID (ClinVar, the GWAS
+  Catalog, Mendel's trait and medication sites, else the person's own variant file) or a gene symbol or alias, with a
+  `frame` that shows it in context (its gene, or itself with a margin).
+
+`python3 -m mendel.chromosomes` re-checks the bands against the reference, the translation of known genes on both
+strands, the opt-in rules on every imported genome and, in trios, that each traced variant is carried by the parent it
+was traced to. The research behind the design is in `docs/RESEARCH.md` §13.
 
 ## Ask AI
 

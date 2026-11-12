@@ -36,6 +36,7 @@ model on your own computer) and sends it only what it looks up.
 | **Ancestry & lineages** | Regional admixture against present-day reference populations (including Levantine groups), mtDNA and Y haplogroups |
 | **Polygenic scores** | Opt-in, educational, gVCF-aware, normalised against Middle Eastern and European references |
 | **Genome explorer** | Search any condition, gene, trait or rsID; see the linked genes (GenCC, ClinVar, MedlinePlus) and *your* variants there |
+| **Chromosome view** | Your genome as chromosomes, with where your results sit; zoom into any chromosome, band or gene, follow either copy, and open the DNA letters there with your own variants, in plain words or in a professional view. It opens from any gene or variant on any page |
 | **Family** | Verifies relationships from DNA, checks Mendelian consistency, and maps which chromosome copies siblings share |
 | **Couple planner** | Exact probabilities for a future child: recessive, X-linked and dominant conditions, traits from whole parental haplotypes, lineages, and the spread of polygenic tendencies for any trait you choose, each explained in plain words with an interactive chart; validated against real children when a couple's children are imported |
 | **Ask AI** (optional) | Ask what a finding means, whether someone's DNA points to a trait, or what a couple's children could inherit; the AI looks the evidence up in the genomes and the literature and shows what it checked. An exploratory mode proposes hypotheses beyond the literature and tests them statistically on the genomes, with interactive charts |
@@ -56,6 +57,14 @@ model on your own computer) and sends it only what it looks up.
   <tr>
     <td align="center"><sub>Medications</sub></td>
     <td align="center"><sub>Genome explorer</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/chromosomes.png" alt="The Chromosomes page: every chromosome drawn as the pair of copies the person has, with dots where their results sit"></td>
+    <td width="50%"><img src="docs/images/chromosome-view.png" alt="The chromosome view zoomed in on the CFTR gene: the two copies of chromosome 7, the genes in the stretch, what Mendel found there and the person's variants"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Chromosomes</sub></td>
+    <td align="center"><sub>Zoomed in on a gene</sub></td>
   </tr>
 </table>
 
@@ -187,6 +196,36 @@ about a couple's possible children ("heart and metabolic health"). The AI resear
 at the depth and model you choose, then adds the polygenic tendencies it finds well supported to the page, each with
 its explanation. Mendel computes every spread itself; the AI only chooses and explains the traits.
 
+## Chromosome view
+
+The **Chromosomes** page draws a person's genome as its chromosomes, each as many times as they have it (two copies
+of chromosomes 1 to 22, one inherited from each parent; one X and one Y, or two X; and the small mitochondrial DNA),
+with a dot wherever one of their results sits. From there, or from the small chromosome button beside any gene or
+variant anywhere in Mendel, the view zooms in:
+
+* **Any part of any chromosome.** Drag on the map of the chromosome, type a gene, an rsID, a band such as `7q31.2` or
+  a position, or use the four depths (whole chromosome, neighbourhood, gene, DNA letters). The map of the whole
+  chromosome stays on screen with a box around what is shown.
+* **Either copy.** The person's variants are drawn in a lane per copy. A variant on both copies spans both lanes; one
+  on a single copy sits in that copy's lane when a parent's genome settles which it is (both parents in Mendel, family
+  comparisons unlocked), and astride the two lanes when it does not. "Show as copied chromosomes" draws each copy as
+  the two sister chromatids it becomes before a cell divides, and explains why either chromatid shows the same DNA.
+* **The DNA letters.** A window of 60 to 6,000 letters shows the reference sequence, the person's own letters on each
+  copy where they differ, the amino acid each codon stands for, how confidently each letter was read, and what ClinVar
+  and the GWAS Catalog record at each position.
+* **Two presentations of the same facts.** The simple view explains what is on screen at each depth, with a glossary,
+  and says what a variant does and does not mean. The professional view (the top bar's Advanced view) adds coordinates,
+  both strands, consequence classes, call quality, ClinVar's pathogenic records, structural calls and difficult regions.
+
+<p align="center">
+  <img src="docs/images/letters.png" alt="The DNA letters around the demo person's CFTR variant: the reference, the two copies with three letters missing on one of them, and the amino acids above" width="900">
+</p>
+
+Whatever a section's opt-in hides elsewhere stays hidden here: variants in genes linked to hereditary cancer or
+neurological conditions and at the APOE locus, long identical stretches, and which parent a copy came from. The view
+says where something is hidden, never whether anything is there, and asks for the same agreement to unlock it. The
+research behind the design is in [docs/RESEARCH.md](docs/RESEARCH.md) §13.
+
 ## Couple planner and the simulator flag
 
 The couple planner computes **exact** probabilities: per-gene Mendelian risks, traits from every combination of
@@ -262,7 +301,8 @@ or a genetic counsellor; the maintainers cannot interpret them.
 
 The code is released under the [MIT License](LICENSE). Bundled curated tables cite their sources; downloaded databases
 keep their own licences (ClinVar public domain, GenCC CC0, MONDO CC BY 4.0, MedlinePlus public domain, PharmCAT data
-MPL-2.0, CPIC CC0, gnomAD CC0, AADR CC0, PGS Catalog per score).
+MPL-2.0, CPIC CC0, gnomAD CC0, AADR CC0, PGS Catalog per score). The chromosome bands are NCBI's GRCh38 ideogram as
+distributed by the UCSC Genome Browser (no restrictions).
 
 ## Disclaimer
 

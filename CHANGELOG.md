@@ -8,6 +8,14 @@ All notable changes to Mendel are recorded here. The format follows
 
 ### Added
 
+- A **chromosome view**. The new Chromosomes page draws a person's genome as its chromosomes, each as many times as
+  they have it, with a dot wherever one of their results sits. Any chromosome can be zoomed into: an arm, a band, a
+  gene, and down to a window of DNA letters of a chosen size, with the person's own variants on each copy, the amino
+  acids the codons stand for, how confidently each stretch was read and what ClinVar and the GWAS Catalog record there.
+  A simple view explains what is on screen in plain words; the professional view (Advanced view) adds coordinates,
+  both strands, consequence classes, call quality and known pathogenic records. Each chromosome can also be shown as
+  the two sister chromatids it becomes before a cell divides. The view opens from a small chromosome button beside
+  genes and variants throughout Mendel, and locked sections stay hidden in it, with the same agreement to unlock them.
 - An **Access** menu in the top bar shows every opt-in from any page: for each genome (Ask AI, health findings, APOE,
   polygenic scores, homozygosity), between genomes (family comparisons, the couple planner) and for couples, with what
   Ask AI cannot read for the genomes it uses. Any of them can be changed there, or all at once with Accept all; unlocking
@@ -31,6 +39,8 @@ All notable changes to Mendel are recorded here. The format follows
 
 ### Changed
 
+- The explorer's region page is now the chromosome view: a variant or region found by search opens there, and old
+  `#/region/...` links still work.
 - `MENDEL_SIMULATE=1` now turns on those example children instead of replacing the planner's exact numbers with
   Monte Carlo estimates: the planner's report, and Ask AI's couple tools, are always exact.
 - Ask AI reads as a conversation: the answers come first and the question box follows the latest one, a new question

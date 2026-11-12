@@ -1,5 +1,6 @@
 // A person's pages: the summary, data & quality, and one page per analysis module (health, carrier, medications…).
 import { Fragment } from 'react';
+import { Chip, site } from '../chromosomes.jsx';
 import { S, GATED, MODULES, api, apoeLocus, apoeTrait, consented, nameOf, needs, refreshGenomes, summaryHidden, toast, useApp, useLoad } from '../store.js';
 import { AskLink, Badge, Confidence, CoverageTable, Evidence, Ext, Gate, IconArray, Join, Limitations, Loaded, RevokeLink, VariantLine, VariantTable, listItems } from '../ui.jsx';
 import { asList, colour, pct, pctile, str } from '../util.js';
@@ -21,6 +22,7 @@ export function Overview({ args: [id] }) {
           return <a key={k} className="card tile" href={`#/p/${id}/${k}`}><div className="k">{label}</div><div className="muted">{text}</div></a>;
         })}
         <a className="card tile" href={`#/p/${id}/data`}><div className="k">Data & quality</div><div className="muted"><Badge kind={grade.kind}>{grade.label}</Badge> Ti/Tv {qc.ts_tv ?? '—'}</div></a>
+        <a className="card tile" href={`#/chromosomes?genome=${id}`}><div className="k">Chromosomes</div><div className="muted">Where these results sit on {g.name}'s chromosomes, down to the DNA letters</div></a>
       </div>
       <p className="footnote">Every result here is computed on this computer from {g.name}'s files. Confirm anything health-related with a clinical test.</p>
     </>;
@@ -209,7 +211,7 @@ function Pgx({ r }) {
     <div className="scroll"><table><thead><tr><th>Gene</th><th>Your result</th><th>What it means</th><th>Confidence</th></tr></thead><tbody>
       {genes.map((g, i) => {
         const miss = asList(g.positions?.missing ?? g.missing_positions ?? g.missing);
-        return <tr key={i}><td><b>{g.gene}</b></td><td className="mono">{asList(g.diplotype || g.diplotypes).join(' or ')}</td>
+        return <tr key={i}><td><b>{g.gene}</b>{g.gene && <> <Chip target={`gene:${g.gene}`} name={g.gene} /></>}</td><td className="mono">{asList(g.diplotype || g.diplotypes).join(' or ')}</td>
           <td>{g.phenotype ? <Badge kind={phenoKind(g.phenotype)}>{LAY[g.gene]?.(g.phenotype) || g.phenotype}</Badge> : <span className="muted">{asList(g.drugs).length ? 'see medicines below' : '—'}</span>}
             {g.activity_score != null && <> <small className="muted">activity {g.activity_score}</small></>}
             {asList(g.notes).map((n, j) => <Fragment key={j}><br /><small className="muted">{n}</small></Fragment>)}</td>
@@ -233,11 +235,18 @@ function Traits({ r }) {
       <p>{bg.abo?.result || ''}</p><p className="muted">{bg.rhd?.result || ''}</p></div>}
     {cats.map(c => <Fragment key={c}><h2>{c[0].toUpperCase() + c.slice(1)}</h2><div className="grid">
       {items.filter(i => (i.category || 'other') === c).map((i, k) => <div key={k} className="card"><h3>{i.label} <Evidence e={i.evidence} /></h3>
-        <p><b>{i.value || ''}</b></p><p>{i.result || i.text || ''}</p>
+        <p><b>{i.value || ''}</b></p><p>{i.result || i.text || ''}</p><OnChromosome gts={asList(i.genotypes)} />
         <details className="adv"><summary>Genotypes</summary>{asList(i.genotypes || i.genotype).map((gt, j) =>
           <div key={j} className="mono">{gt.rsid || ''} {gt.genotype || gt.gt || ''} <small className="muted">{gt.call || gt.state || ''}{gt.note ? ' · ' + gt.note : ''}</small></div>)}</details></div>)}
     </div></Fragment>)}
   </>;
+}
+
+// where a trait's variants are: one button per gene (or rsID), for the first few
+function OnChromosome({ gts }) {
+  const at = [...new Map(gts.filter(gt => gt.chrom && gt.pos).reverse().map(gt => [gt.gene || gt.rsid, gt])).values()].reverse().slice(0, 4);
+  return at.length > 0 && <p className="small muted">On the chromosome: {at.map((gt, i) => <Fragment key={i}>{i > 0 && ' '}
+    <Chip target={site(gt)} label={gt.gene || gt.rsid || `${gt.chrom}:${gt.pos}`} name={gt.rsid || gt.gene} /></Fragment>)}</p>;
 }
 
 function Haplogroups({ r }) {
@@ -337,11 +346,13 @@ function Roh({ r }) {
         const c = j + 1, y = 6 + j * rowH;
         return <Fragment key={c}><text x={left - 6} y={y + 10} textAnchor="end">{c}</text>
           <rect x={x(0)} y={y} width={x(CHROM_MB[c]) - x(0)} height={rowH - 6} rx="3" fill="var(--surface-2)" />
-          {segs.filter(s => String(s.chrom) === String(c)).map((s, k) => <rect key={k} x={x(s.start / 1e6)} y={y} width={Math.max(1.5, x(s.end / 1e6) - x(s.start / 1e6))} height={rowH - 6} fill="var(--c3)">
-            <title>{`${(s.start / 1e6).toFixed(1)}–${(s.end / 1e6).toFixed(1)} Mb`}</title></rect>)}</Fragment>;
+          {segs.filter(s => String(s.chrom) === String(c)).map((s, k) => <rect key={k} x={x(s.start / 1e6)} y={y} width={Math.max(1.5, x(s.end / 1e6) - x(s.start / 1e6))} height={rowH - 6} fill="var(--c3)"
+            style={{ cursor: 'pointer' }} data-cv={`${c}:${Math.max(1, s.start - 200000)}-${s.end + 200000}`} data-cv-label="Both copies identical">
+            <title>{`${(s.start / 1e6).toFixed(1)}–${(s.end / 1e6).toFixed(1)} Mb: click to see this stretch on the chromosome`}</title></rect>)}</Fragment>;
       })}
     </svg></div>
-    <p className="muted">Highlighted stretches are long regions where both chromosome copies are identical, inherited from a shared ancestor on both sides. Everyone has some; long ones are more common when parents share ancestry, which is usual in many communities.</p></div>;
+    <p className="muted">Highlighted stretches are long regions where both chromosome copies are identical, inherited from a shared ancestor on both sides. Everyone has some; long ones are more common when parents share ancestry, which is usual in many communities.
+      Click a stretch to see it in the <a href={`#/chromosomes?genome=${S.viewing || ''}`}>chromosome view</a>.</p></div>;
 }
 
 const RENDER = { health: Health, carrier: Carrier, pgx: Pgx, traits: Traits, haplogroups: Haplogroups, ancestry: Ancestry, prs: Prs, roh: Roh };

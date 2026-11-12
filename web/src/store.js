@@ -20,6 +20,7 @@ export const post = (path, body) => api(path, { method: 'POST', headers: { 'Cont
 
 export const S = {
   genomes: [], person: store.get('person'), viewing: null, hash: '#/', booted: false, bootError: null,
+  advanced: store.get('advanced') === '1',  // the Advanced view: technical details for genetics professionals
   rev: 0,  // bumped when opt-ins or AI settings change: pages load what depends on them again
   aiStatus: null, sim: null, toasts: [], watch: null,
   accAsk: null,  // unlocks waiting for "I understand" in the Access menu (access.jsx)
@@ -38,6 +39,7 @@ export function useApp(ch = 'app') {
   return useSyncExternalStore(subscribe.get(ch), () => vers.get(ch) || 0);
 }
 export const reload = () => { S.rev++; emit(); };
+export function setAdvanced(on) { S.advanced = on; store.set('advanced', on ? '1' : '0'); emit(); }
 
 // what a page loads: loaded again when deps change, with the previous result kept on screen meanwhile
 export function useLoad(fn, deps) {
