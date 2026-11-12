@@ -6,6 +6,7 @@
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
+[![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
 
 Mendel turns the files you get from a whole-genome sequencing provider (Sequencing.com, Nebula / DNA Complete, Dante
 and others) into clear, evidence-graded reports, with an advanced view for genetics professionals. Everything runs
@@ -121,8 +122,8 @@ python3 -m mendel serve                   # opens http://127.0.0.1:8765
 
 Mendel needs no installation beyond the clone. `import` analyses the new genome and redoes the family comparisons;
 `python3 -m mendel analyze` re-runs every analysis. You can also add genomes from the web UI, by uploading a VCF or
-pointing to a folder. To get a `mendel` command instead of `python3 -m mendel`, run `pip install -e .` inside a
-virtual environment.
+pointing to a folder. To get a `mendel` command instead of `python3 -m mendel`, run Mendel with
+[uv](https://docs.astral.sh/uv/) from the clone: `uv run mendel serve`, and so on.
 
 **No genome yet?** `python3 -m mendel demo` imports a made-up couple whose genotypes are random draws from public
 allele frequencies, with a few well-known variants added so that every page has something to show. It is how the
@@ -131,7 +132,7 @@ screenshots above were made, and the safe way to try Mendel, report a bug or dev
 To use Claude in Ask AI, start Mendel with Anthropic's SDK available (other providers need nothing extra):
 
 ```bash
-uv run --with anthropic python3 -m mendel serve     # or, in a virtual environment: pip install -e '.[claude]'
+uv run --extra claude mendel serve      # or, in a virtual environment: pip install -e '.[claude]'
 ```
 
 ## Supported input

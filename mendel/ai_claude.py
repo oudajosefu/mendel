@@ -1,5 +1,5 @@
 """Claude through Anthropic's API, on the user's own key, with the official SDK (`anthropic`, the AI feature's one
-optional dependency: `uv run --with anthropic python3 -m mendel serve`). Beyond Mendel's shared tools (mendel/ai.py),
+optional dependency: `uv run --extra claude mendel serve`). Beyond Mendel's shared tools (mendel/ai.py),
 Claude gets Anthropic's server-side web search and web fetch, limited to scholarly and clinical sites, for guidelines
 and curated resources; effort levels per depth; progress notes between tool calls; and server-side refusal fallbacks.
 The key comes from ANTHROPIC_API_KEY, else from data/ai/settings.json (saved from the AI settings), else the SDK's own

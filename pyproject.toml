@@ -39,7 +39,8 @@ Issues = "https://github.com/oudajosefu/mendel/issues"
 Changelog = "https://github.com/oudajosefu/mendel/blob/main/CHANGELOG.md"
 
 [dependency-groups]
-dev = ["ruff==0.11.2"]
+# uv sync and uv run install these too; mendel[claude] adds the anthropic SDK (Claude in Ask AI)
+dev = ["mendel[claude]", "ruff==0.17.5"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["mendel"]

@@ -7,7 +7,7 @@ from . import core
 
 def main():
     if not (core.ROOT / 'web').is_dir():  # a regular install has no web UI, and data/ would land in site-packages
-        raise SystemExit('Mendel runs from a clone of its repository: clone it, then pip install -e . (see README.md)')
+        raise SystemExit('Mendel runs from a clone of its repository: clone it, then run uv run mendel there (see README.md)')
     ap = argparse.ArgumentParser(prog='mendel', description='Private, local whole-genome insights.')
     sub = ap.add_subparsers(dest='cmd', required=True)
     sub.add_parser('setup', help='download reference data and build the knowledge base')

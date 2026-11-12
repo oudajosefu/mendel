@@ -20,24 +20,28 @@ easiest to accept.
 
 ## Development setup
 
+Mendel is a [uv](https://docs.astral.sh/uv/) project: `uv sync` installs it, with its `mendel` command and the
+development tools pinned in `uv.lock` (ruff, and the `anthropic` SDK for Claude in Ask AI), into `.venv`, and
+`uv run <command>` runs a command there. Change the tools with `uv add --dev` or `uv lock --upgrade-package`, which
+update `pyproject.toml` and `uv.lock` together.
+
 ```bash
 git clone https://github.com/oudajosefu/mendel.git
 cd mendel
-python3 -m venv .venv && . .venv/bin/activate
-pip install -e .                                  # adds the mendel command
+uv sync
 brew install bcftools samtools htslib            # or: sudo apt-get install bcftools samtools tabix
 ```
 
 The unit tests need nothing else. To run the app you also need the reference data (about 3 GB, downloaded once):
 
 ```bash
-mendel setup
-mendel demo       # imports a synthetic demo couple, so you can try Mendel without a genome
-mendel serve
+uv run mendel setup
+uv run mendel demo       # imports a synthetic demo couple, so you can try Mendel without a genome
+uv run mendel serve
 ```
 
 To keep your own genomes apart from a development checkout, point Mendel at other folders:
-`MENDEL_DATA=/path/to/data MENDEL_RESOURCES=/path/to/resources mendel serve`.
+`MENDEL_DATA=/path/to/data MENDEL_RESOURCES=/path/to/resources uv run mendel serve`.
 
 ### The web UI
 
@@ -61,18 +65,18 @@ every place it can appear.
 Run these before opening a pull request. CI runs the same on Linux and macOS.
 
 ```bash
-python3 -m unittest                                        # unit tests: no genomes or reference data needed
-ruff check .                                               # lint (CI uses ruff 0.11.2: uvx ruff@0.11.2 check .)
-npm run build --prefix web && git status -s web/dist      # the UI builds, and the committed web/dist is up to date
-node tests/md_check.mjs                                    # Ask AI's Markdown renderer and its chromosome links
-uv run --with anthropic python3 -B -m mendel.ai_claude     # Ask AI's loop against a scripted model, no API calls
+uv run python -m unittest                              # unit tests: no genomes or reference data needed
+uv run ruff check .                                    # lint
+npm run build --prefix web && git status -s web/dist   # the UI builds, and the committed web/dist is up to date
+node tests/md_check.mjs                                # Ask AI's Markdown renderer and its chromosome links
+uv run python -B -m mendel.ai_claude                   # Ask AI's loop against a scripted model, no API calls
 ```
 
 Each analysis module also has a self-check that runs on the genomes you have imported after `mendel setup`, such as
 the demo couple. The checks that compare parents with their children need a real trio:
 
 ```bash
-python3 -B -m mendel.health       # also: carrier, pgx, traits, haplogroups, ancestry, prs, roh, explorer, chromosomes, couple, ai
+uv run python -B -m mendel.health    # also: carrier, pgx, traits, haplogroups, ancestry, prs, roh, explorer, chromosomes, couple, ai
 ```
 
 Their output can include genotypes and haplogroups of the people imported, so never paste it publicly when it comes

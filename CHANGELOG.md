@@ -54,6 +54,9 @@ All notable changes to Mendel are recorded here. The format follows
 - The web UI is now written in React 19 (`web/src`), so that it is easier to change and extend. It looks and works as
   before. Vite builds it into `web/dist`, which the repository carries, so running Mendel still needs only Python;
   changing the UI needs Node.js (see CONTRIBUTING.md), and CI checks that `web/dist` matches its source.
+- Mendel is a [uv](https://docs.astral.sh/uv/) project: `uv.lock` pins its development tools, `uv sync` sets them up,
+  and CI runs its checks with uv. Running Mendel still needs only Python; `uv run mendel serve` gives the `mendel`
+  command without a virtual environment to manage.
 
 ### Fixed
 

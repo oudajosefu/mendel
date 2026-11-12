@@ -2078,8 +2078,8 @@ def status_route(h):
             out['providers'][pid] = {'label': mod.LABEL, **mod.status(cfg.get(pid) or {})}
         except ImportError as e:  # e.g. the anthropic SDK is not installed
             out['providers'][pid] = {'label': LABELS[pid], 'ready': False, 'models': [], 'missing': str(e),
-                                     'problem': 'Start Mendel with the Anthropic SDK available: uv run --with anthropic '
-                                                'python3 -m mendel serve (or pip install anthropic).'}
+                                     'problem': 'Start Mendel with the Anthropic SDK available: uv run --extra claude '
+                                                'mendel serve (or pip install anthropic).'}
     return out
 
 
