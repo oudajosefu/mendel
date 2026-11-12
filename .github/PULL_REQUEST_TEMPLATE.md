@@ -10,7 +10,7 @@ ran on the demo couple or your own genomes (say which; never paste their output 
 ## Checklist
 
 - [ ] The change does one thing; larger changes were discussed in an issue first.
-- [ ] `python3 -m unittest`, `ruff check .` and `node --check web/app.js` pass.
+- [ ] `python3 -m unittest`, `ruff check .`, `node --check web/app.js` and `node tests/md_check.js` pass.
 - [ ] Tests were added or updated, or I explained above why not.
 - [ ] The README, `docs/` and `CHANGELOG.md` (Unreleased) are updated where behaviour changed.
 - [ ] No new runtime dependencies, and no new network calls unless they are opt-in and documented.

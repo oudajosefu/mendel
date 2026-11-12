@@ -1368,46 +1368,75 @@ const ASK_MODES = {
       'Could my variants point to faster or slower caffeine metabolism? Test the idea.']],
 };
 
-// Markdown (headings, lists, tables, bold, italics, code, http(s) links) from model output, escaped first
+// Markdown from model output, escaped first: headings, lists (nested by indentation, numbered on from where they
+// start, across blank lines), tables, quotes, code blocks, rules, bold, italics, code and http(s) links. A line break
+// in a paragraph stays one: models do not hard-wrap, so a new line is meant (e.g. "**Gene:** …" lines).
+const MD = { item: /^( *)([-*+•]|(\d{1,9})[.)])[ \t]+(.*)$/, head: /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/,
+  fence: /^ *(`{3,}|~{3,})/, rule: /^ {0,3}([-*_])( *\1){2,} *$/, quote: /^ *>/, row: /^ *\|.*\| *$/ };
 function md(src) {
   const inline = t => { const kept = [], keep = s => `\u0000${kept.push(s) - 1}\u0000`; return esc(t)
     .replace(/\\`|`([^`]+)`/g, (m, c) => keep(c === undefined ? '`' : `<code>${c}</code>`))  // \` is a backtick; code is literal
-    .replace(/\\([\\`*_[\]()#|-])/g, (_, c) => keep(c))  // \* etc.: a literal character
-    .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
-    .replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,;:!?]|$)/g, '$1<i>$2</i>')
+    .replace(/\\([\\`*_{}[\]()#+.!|~-])/g, (_, c) => keep(c))  // \* etc.: a literal character
+    .replace(/&lt;(https?:\/\/\S+?)&gt;/g, (_, u) => keep(`<a href="${u}" target="_blank" rel="noopener">${u}</a>`))
+    .replace(/\*\*\*(?=\S)(.+?)(?<=\S)\*\*\*/g, '<b><i>$1</i></b>')
+    .replace(/(\*\*|__)(?=\S)(.+?)(?<=\S)\1/g, '<b>$2</b>')  // **CYP2C19*2** too: star alleles inside bold
+    .replace(/(^|[\s(;[])\*(?=\S)([^*\n]*\S)\*(?=[\s).,;:!?&\]]|$)/g, '$1<i>$2</i>')  // never *1/*2
     .replace(/\[([^\]]+)\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\)/g, (_, t, u) => /^\d+$/.test(t)
       ? `<sup><a href="${u}" target="_blank" rel="noopener">${t}</a></sup>` : `<a href="${u}" target="_blank" rel="noopener">${t}</a>`)
     .replace(/\u0000(\d+)\u0000/g, (_, i) => kept[i]); };
-  const out = []; let para = [], list = null, table = null;
-  const cells = l => l.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
-  const flush = () => {
-    if (para.length) out.push(`<p>${inline(para.join(' '))}</p>`); para = [];
-    if (list) out.push(`</${list}>`); list = null;
-    if (table) {
-      const rows = table.filter(r => !/^\s*\|?\s*:?-{2,}/.test(r)).map(cells);
-      if (rows.length) out.push(`<div class="scroll"><table><thead><tr>${rows[0].map(c => `<th>${inline(c)}</th>`).join('')}</tr></thead><tbody>${rows.slice(1).map(r => `<tr>${r.map(c => `<td>${inline(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
-      table = null;
-    }
+  const ind = l => l.length - l.trimStart().length;
+  const cells = l => l.trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map(c => c.trim());
+  const table = ([head, delim, ...rest]) => {  // GFM: the second row sets each column's alignment
+    const al = /^ *\|? *:?-+:? *(\| *:?-+:? *)*\|? *$/.test(delim || '') ? cells(delim).map(c => c.endsWith(':') ? c.startsWith(':') ? 'center' : 'right' : '') : null;
+    const tr = (tag, r) => `<tr>${cells(r).map((c, k) => `<${tag}${al?.[k] ? ` style="text-align:${al[k]}"` : ''}>${inline(c)}</${tag}>`).join('')}</tr>`;
+    return `<div class="scroll"><table><thead>${tr('th', head)}</thead><tbody>${(al ? rest : [delim, ...rest].filter(Boolean)).map(r => tr('td', r)).join('')}</tbody></table></div>`;
   };
-  for (const line of String(src || '').split('\n')) {
-    let m;
-    if (/^\s*\|.*\|\s*$/.test(line)) { if (!table) { flush(); table = []; } table.push(line); continue; }
-    if (table) flush();
-    if ((m = line.match(/^(#{1,4})\s+(.*)/))) { flush(); out.push(`<h${m[1].length < 3 ? 3 : 4}>${inline(m[2])}</h${m[1].length < 3 ? 3 : 4}>`); continue; }
-    if (/^\s*(-{3,}|\*{3,})\s*$/.test(line)) { flush(); continue; }
-    if ((m = line.match(/^\s*([-*•]|\d+[.)])\s+(.*)/))) {
-      const t = /\d/.test(m[1]) ? 'ol' : 'ul';
-      if (para.length) { out.push(`<p>${inline(para.join(' '))}</p>`); para = []; }
-      if (list !== t) { if (list) out.push(`</${list}>`); out.push(`<${t}>`); list = t; }
-      out.push(`<li>${inline(m[2])}</li>`); continue;
+  const starts = l => Object.values(MD).some(rx => rx.test(l));  // a line that ends a paragraph
+  // a list: each item runs on over every line indented past its marker (more paragraphs, nested lists), and is
+  // parsed again without that indent; its first paragraph stays bare, so a tight list stays tight
+  const list = (lines, i, out) => {
+    const ord = lines[i].match(MD.item)[3];
+    out.push(ord ? `<ol${+ord !== 1 ? ` start="${+ord}"` : ''}>` : '<ul>');
+    for (let m; i < lines.length && (m = lines[i].match(MD.item)) && !m[3] === !ord;) {
+      let end = i + 1;
+      for (let k = end; k < lines.length; k++) if (lines[k].trim()) { if (ind(lines[k]) <= m[1].length) break; end = k + 1; }
+      const sub = lines.slice(i + 1, end), cut = Math.min(...sub.filter(l => l.trim()).map(ind));
+      out.push(`<li>${blocks([m[4], ...sub.map(l => l.slice(Math.min(cut, ind(l))))]).replace(/^<p>([\s\S]*?)<\/p>/, '$1')}</li>`);
+      for (i = end; i < lines.length && !lines[i].trim();) i++;
     }
-    if (!line.trim()) { flush(); continue; }
-    if (list && /^\s{2,}\S/.test(line)) { out[out.length - 1] = out[out.length - 1].replace(/<\/li>$/, ` ${inline(line.trim())}</li>`); continue; }
-    if (list) { out.push(`</${list}>`); list = null; }
-    para.push(line.trim());
-  }
-  flush();
-  return out.join('');
+    out.push(ord ? '</ol>' : '</ul>');
+    return i;
+  };
+  const blocks = lines => {
+    const out = [];
+    for (let i = 0, m; i < lines.length;) {
+      const l = lines[i];
+      if (!l.trim()) i++;
+      else if ((m = l.match(MD.fence))) {  // to the closing fence, or to the end while the answer streams
+        const code = [], end = new RegExp(`^ *${m[1][0]}{${m[1].length},} *$`);
+        while (++i < lines.length && !end.test(lines[i])) code.push(lines[i].slice(Math.min(ind(l), ind(lines[i]))));
+        i++;
+        out.push(`<pre><code>${esc(code.join('\n'))}</code></pre>`);
+      } else if ((m = l.match(MD.head))) { const h = m[1].length < 3 ? 3 : 4; out.push(`<h${h}>${inline(m[2])}</h${h}>`); i++; }
+      else if (MD.rule.test(l)) { out.push('<hr>'); i++; }
+      else if (MD.quote.test(l)) {
+        const q = [];
+        for (; i < lines.length && MD.quote.test(lines[i]); i++) q.push(lines[i].replace(/^ *> ?/, ''));
+        out.push(`<blockquote>${blocks(q)}</blockquote>`);
+      } else if (MD.row.test(l)) {
+        const rows = [];
+        for (; i < lines.length && lines[i].includes('|'); i++) rows.push(lines[i]);
+        out.push(table(rows));
+      } else if (MD.item.test(l)) i = list(lines, i, out);
+      else {
+        const p = [l.trim()];
+        while (++i < lines.length && lines[i].trim() && !starts(lines[i])) p.push(lines[i].trim());
+        out.push(`<p>${inline(p.join('\n')).replace(/\n/g, '<br>')}</p>`);
+      }
+    }
+    return out.join('');
+  };
+  return blocks(String(src || '').replace(/\r\n?/g, '\n').replace(/\t/g, '    ').split('\n'));
 }
 
 async function askPage(qs) {

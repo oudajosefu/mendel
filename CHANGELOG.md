@@ -43,6 +43,10 @@ All notable changes to Mendel are recorded here. The format follows
   unlock), and preselects the person shown in the header when none was chosen yet.
 - Pages opened at `localhost` or `[::1]` now move to `127.0.0.1`. The browser keeps opt-ins and settings per address,
   so unlocks made at one address were missing at the other, and Ask AI then saw sections as locked.
+- Ask AI answers show Markdown the way models write it: points nest under their item by indentation, numbered lists
+  keep counting across blank lines and sub-points instead of starting again at 1, bold works around a star allele
+  (`**CYP2C19*2**`), and quotes, code blocks, smaller headings, rules, table column alignment and line breaks show as
+  such instead of as raw symbols. `node tests/md_check.js` checks the renderer, in CI too.
 
 ## [0.1.0] - 2026-11-04
 
