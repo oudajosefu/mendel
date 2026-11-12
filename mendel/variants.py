@@ -5,6 +5,9 @@ import functools
 import os
 import re
 import tempfile
+from collections.abc import Collection, Iterable, Sequence
+from pathlib import Path
+from typing import Any
 
 from . import core, kb
 
@@ -18,25 +21,26 @@ LOF = ('stop_gained', 'frameshift', 'splice_donor', 'splice_acceptor', 'start_lo
 
 
 @functools.cache
-def mane():
+def mane() -> dict[str, str]:
     """gene symbol -> MANE Select transcript id."""
     db = kb.connect()
     return {r['symbol']: r['mane'] for r in db.execute('SELECT symbol, mane FROM genes WHERE mane IS NOT NULL')}
 
 
-def gene_rows(symbols):
+def gene_rows(symbols: Collection[str]) -> dict[str, dict[str, Any]]:
     db = kb.connect()
     q = (f"SELECT * FROM genes WHERE symbol IN ({','.join('?' * len(symbols))}) AND biotype='protein_coding' "
          "ORDER BY chrom = 'Y' DESC")  # pseudo-autosomal genes: the X copy (read last) wins
     return {r['symbol']: dict(r) for r in db.execute(q, list(symbols))}
 
 
-def query(g, regions=None, include=None, pad=0):
+def query(g: core.Genome, regions: Iterable[tuple[str, int, int]] | None = None, include: str | None = None,
+          pad: int = 0) -> list[dict[str, Any]]:
     """Annotated variants of genome g as dicts (see docs/ARCHITECTURE.md variant shape).
 
     regions: list of (chrom, start, end) or None for the whole file; include: bcftools -i expression.
     """
-    cmd = ['bcftools', 'query', '-f', FMT]
+    cmd: list[str | Path] = ['bcftools', 'query', '-f', FMT]
     if include:
         cmd += ['-i', include]
     tmp = None
@@ -62,7 +66,7 @@ def query(g, regions=None, include=None, pad=0):
     return out
 
 
-def shape(g, v):
+def shape(g: core.Genome, v: dict[str, str]) -> dict[str, Any]:
     """Raw query fields -> shared variant dict."""
     pos = int(v['pos'])
     ploidy = g.ploidy(v['chrom'], pos)
@@ -70,7 +74,7 @@ def shape(g, v):
     n_alt = sum(a == '1' for a in alleles)
     zyg = 'hemi' if ploidy == 1 else 'hom' if n_alt >= 2 else 'het'
     csq = consequence(v['bcsq'])
-    out = {'chrom': v['chrom'], 'pos': pos, 'ref': v['ref'], 'alt': v['alt'],
+    out: dict[str, Any] = {'chrom': v['chrom'], 'pos': pos, 'ref': v['ref'], 'alt': v['alt'],
            'rsid': v['rsid'] if v['rsid'].startswith('rs') else None, 'zygosity': zyg, 'filter': v['filter'],
            'qual': _float(v['qual']), 'dp4': [_int(x) for x in v['dp4'].split(',')] if v['dp4'] not in ('.', '') else None,
            'dp': _int(v['dp']), 'gq': _int(v['gq']), 'ad': [_int(x) for x in v['ad'].split(',')] if v['ad'] != '.' else None,
@@ -82,27 +86,29 @@ def shape(g, v):
     return out
 
 
-def consequence(bcsq):
+def consequence(bcsq: str) -> dict[str, Any]:
     """Pick the MANE Select (else first protein-coding) consequence from INFO/BCSQ."""
     if bcsq in ('.', ''):
         return {'gene': None, 'consequence': 'intergenic', 'transcript': None, 'hgvs_p': None}
-    best = None
+    best: dict[str, Any] | None = None
     for item in bcsq.split(','):
         f = item.lstrip('@').split('|')
         if len(f) < 2:
             continue
-        rec = {'consequence': f[0], 'gene': f[1], 'transcript': f[2] if len(f) > 2 else None,
-               'biotype': f[3] if len(f) > 3 else None, 'aa': f[5] if len(f) > 5 else None}
+        rec: dict[str, Any] = {'consequence': f[0], 'gene': f[1], 'transcript': f[2] if len(f) > 2 else None,
+                               'biotype': f[3] if len(f) > 3 else None, 'aa': f[5] if len(f) > 5 else None}
         if rec['transcript'] and mane().get(rec['gene']) == rec['transcript']:
             best = rec
             break
         if best is None or (best.get('biotype') != 'protein_coding' and rec['biotype'] == 'protein_coding'):
             best = rec
+    if best is None:  # only '@<pos>' items, which point to the record holding a joint consequence
+        return consequence('.')
     return {'gene': best['gene'], 'consequence': best['consequence'], 'transcript': best['transcript'],
             'hgvs_p': protein(best['aa'], best['consequence'])}
 
 
-def protein(aa, csq):
+def protein(aa: str | None, csq: str) -> str | None:
     """bcftools '64T>64I' / '149P' / '123K..129*' -> p.Thr64Ile / p.Pro149= / raw for complex changes."""
     if not aa:
         return None
@@ -119,7 +125,7 @@ def protein(aa, csq):
     return f'p.({aa if len(aa) <= 30 else aa[:28] + "…"})'
 
 
-def clinvar(v):
+def clinvar(v: dict[str, str]) -> dict[str, Any] | None:
     if v['clnsig'] in ('.', ''):
         return None
     terms = set(re.split(r'[|/,]', v['clnsig'].replace(',_', ',')))
@@ -133,7 +139,7 @@ def clinvar(v):
             'risk_factor': 'risk' in v['clnsig'], 'url': f"https://www.ncbi.nlm.nih.gov/clinvar/variation/{v['clnvid']}/"}
 
 
-def tier(var):
+def tier(var: dict[str, Any]) -> str | None:
     """Consumer gating of a ClinVar P/LP call: 'finding' (>=2 stars), 'possible' (1 star), else None."""
     c = var.get('clinvar')
     if not c or not c['plp']:
@@ -141,7 +147,7 @@ def tier(var):
     return 'finding' if c['stars'] >= 2 else 'possible' if c['stars'] == 1 else None
 
 
-def quality(v):
+def quality(v: dict[str, Any]) -> tuple[list[str], str]:
     flags = []
     if v['filter'] != 'PASS':
         flags.append(f"filter {v['filter']}")
@@ -173,7 +179,7 @@ def quality(v):
     return flags, 'low' if low else 'medium' if flags else 'high'
 
 
-def cds_coverage(g, symbols, min_dp=8, pad=2):
+def cds_coverage(g: core.Genome, symbols: Collection[str], min_dp: int = 8, pad: int = 2) -> dict[str, dict[str, Any]]:
     """Per gene: share of MANE coding bases (+/- pad) confidently called (variant PASS, or reference block
     with depth >= min_dp, the provider's own PASS threshold)."""
     db = kb.connect()
@@ -228,7 +234,7 @@ def cds_coverage(g, symbols, min_dp=8, pad=2):
     return out
 
 
-def _overlap(ivs, s, e):
+def _overlap(ivs: list[tuple[int, int]], s: int, e: int) -> int:
     """Bases of [s, e] covered by a sorted list of possibly overlapping (start, end) intervals."""
     n, cur = 0, s
     i = max(0, bisect.bisect_right(ivs, (s, float('inf'))) - 64)
@@ -244,7 +250,7 @@ def _overlap(ivs, s, e):
     return n
 
 
-def _overlap_arrays(starts, ends, s, e):
+def _overlap_arrays(starts: Sequence[int], ends: Sequence[int], s: int, e: int) -> int:
     """Overlap of [s, e] (1-based) with merged 0-based half-open BED intervals."""
     n = 0
     i = max(0, bisect.bisect_right(starts, s - 1) - 1)
@@ -254,14 +260,14 @@ def _overlap_arrays(starts, ends, s, e):
     return n
 
 
-def _int(x):
+def _int(x: str) -> int | None:
     try:
         return int(x)
     except (TypeError, ValueError):
         return None
 
 
-def _float(x):
+def _float(x: str) -> float | None:
     try:
         return float(x)
     except (TypeError, ValueError):

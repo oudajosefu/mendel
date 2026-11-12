@@ -8,7 +8,9 @@ import shutil
 import sqlite3
 import subprocess
 import urllib.error
+import urllib.parse
 import urllib.request
+from collections.abc import Callable, Container
 from pathlib import Path
 
 from .core import CHROMS, GFF, KB, REF, RES, run
@@ -23,11 +25,11 @@ STARS = {'practice_guideline': 4, 'reviewed_by_expert_panel': 3,
          'criteria_provided,_single_submitter': 1}
 
 
-def stars(revstat):
+def stars(revstat: str | None) -> int:
     return STARS.get((revstat or '').strip(), 0)
 
 
-def fetch(url, dest):
+def fetch(url: str, dest: str | Path) -> Path:
     """Download url to dest atomically (skips if present)."""
     dest = Path(dest)
     if dest.exists():
@@ -57,11 +59,12 @@ def fetch(url, dest):
     return dest
 
 
-def setup_reference():
+def setup_reference() -> None:
     if REF.exists() and Path(str(REF) + '.fai').exists():
         return
     raw = fetch(ENSEMBL, REF.parent / 'primary_assembly.fa.gz')
     with subprocess.Popen(['bgzip', '-@4', '-c'], stdin=subprocess.PIPE, stdout=open(REF, 'wb')) as p, gzip.open(raw) as f:
+        assert p.stdin  # stdin=PIPE
         while chunk := f.read(1 << 22):
             p.stdin.write(chunk)
         p.stdin.close()
@@ -69,7 +72,7 @@ def setup_reference():
     run(['samtools', 'faidx', REF])
 
 
-def setup_clinvar():
+def setup_clinvar() -> Path:
     """ClinVar GRCh38 VCF, normalised against our reference, with INFO/CLNVID = VariationID."""
     out = RES / 'clinvar' / 'clinvar.norm.vcf.gz'
     if out.exists():
@@ -77,6 +80,7 @@ def setup_clinvar():
     src = fetch(CLINVAR_URL, RES / 'clinvar' / 'clinvar.vcf.gz')
     tagged = RES / 'clinvar' / 'clinvar.tagged.vcf.gz'
     with gzip.open(src, 'rt') as fi, subprocess.Popen(['bgzip', '-c'], stdin=subprocess.PIPE, stdout=open(tagged, 'wb'), text=True) as p:
+        assert p.stdin  # stdin=PIPE
         for ln in fi:
             if ln.startswith('#CHROM'):
                 p.stdin.write('##INFO=<ID=CLNVID,Number=1,Type=Integer,Description="ClinVar VariationID">\n')
@@ -95,7 +99,7 @@ def setup_clinvar():
     return out
 
 
-def build_genes(db):
+def build_genes(db: sqlite3.Connection) -> None:
     """Genes, MANE Select transcripts and their exon/CDS structure from the Ensembl GFF3."""
     db.executescript('''
       DROP TABLE IF EXISTS genes;
@@ -116,7 +120,7 @@ def build_genes(db):
                 continue
             a = dict(kv.split('=', 1) for kv in c[8].split(';') if '=' in kv)
             if c[2] in ('gene', 'ncRNA_gene', 'pseudogene') and a.get('ID', '').startswith('gene:'):
-                desc = urllib.request.unquote(a.get('description', ''))
+                desc = urllib.parse.unquote(a.get('description', ''))
                 hg = re.search(r'HGNC:(\d+)', desc)
                 genes[a['ID'][5:]] = [a['ID'][5:], a.get('Name') or a['ID'][5:], re.sub(r'\s*\[Source:.*\]$', '', desc),
                                       c[0], int(c[3]), int(c[4]), c[6], a.get('biotype'), hg and hg.group(1), None]
@@ -135,7 +139,7 @@ def build_genes(db):
     db.executemany('INSERT INTO exons VALUES (?,?,?,?,?)', parts)
 
 
-def build_clinvar_table(db, vcf):
+def build_clinvar_table(db: sqlite3.Connection, vcf: Path) -> None:
     """Clinically interesting ClinVar records (not benign/VUS) for the explorer and reports."""
     db.executescript('''
       DROP TABLE IF EXISTS clinvar;
@@ -161,7 +165,7 @@ GIAB_SETS = {'lowmap_segdup': 'Union/GRCh38_alllowmapandsegdupregions.bed.gz',
              'difficult': 'Union/GRCh38_alldifficultregions.bed.gz'}
 
 
-def setup_giab():
+def setup_giab() -> None:
     """GIAB v3.6 difficult-region stratifications, renamed to Ensembl contigs, one tabix-indexed BED per tag."""
     for tag, rel in GIAB_SETS.items():
         out = RES / 'giab' / f'{tag}.bed.gz'
@@ -169,6 +173,7 @@ def setup_giab():
             continue
         src = fetch(GIAB + rel, RES / 'giab' / Path(rel).name)
         with gzip.open(src, 'rt') as fi, subprocess.Popen(['bgzip', '-c'], stdin=subprocess.PIPE, stdout=open(out, 'wb'), text=True) as p:
+            assert p.stdin  # stdin=PIPE
             for ln in fi:
                 if ln.startswith('chr'):
                     p.stdin.write(ln[3:].replace('M\t', 'MT\t', 1) if ln.startswith('chrM\t') else ln[3:])
@@ -180,7 +185,7 @@ def setup_giab():
 PHARMCAT = 'https://github.com/PharmGKB/PharmCAT/releases/download/v3.4.0/pharmcat-3.4.0-all.jar'
 
 
-def setup_pharmcat_data():
+def setup_pharmcat_data() -> None:
     """CPIC/DPWG allele definitions, phenotype maps and guidance shipped inside the PharmCAT 3.4.0 release
     (MPL-2.0). The archive is only unzipped for its JSON data; PharmCAT itself is never run."""
     import zipfile
@@ -197,7 +202,7 @@ def setup_pharmcat_data():
     jar.unlink()
 
 
-def setup(steps=None):
+def setup(steps: Container[str] | None = None) -> None:
     """Download and build everything needed (idempotent)."""
     RES.mkdir(parents=True, exist_ok=True)
     setup_reference()
@@ -219,10 +224,10 @@ def setup(steps=None):
     db.close()
 
 
-EXTRA_STEPS = []  # (name, fn(db)) registered by feature modules
+EXTRA_STEPS: list[tuple[str, Callable[[sqlite3.Connection], object]]] = []  # (name, fn(db)) registered by feature modules
 
 
-def connect():
+def connect() -> sqlite3.Connection:
     db = sqlite3.connect(KB, check_same_thread=False, timeout=120)
     db.row_factory = sqlite3.Row
     return db

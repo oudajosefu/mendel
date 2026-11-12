@@ -5,7 +5,7 @@ import json
 from . import core
 
 
-def main():
+def main() -> None:
     if not (core.ROOT / 'web').is_dir():  # a regular install has no web UI, and data/ would land in site-packages
         raise SystemExit('Mendel runs from a clone of its repository: clone it, then run uv run mendel there (see README.md)')
     ap = argparse.ArgumentParser(prog='mendel', description='Private, local whole-genome insights.')

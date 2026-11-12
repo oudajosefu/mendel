@@ -11,6 +11,9 @@ import os
 import re
 import urllib.error
 import urllib.request
+from collections.abc import Callable
+from http.client import HTTPResponse
+from typing import Any
 
 from . import ai
 
@@ -30,11 +33,11 @@ LITERATURE_HOWTO = ('Gather the literature needed to interpret the evidence with
 class Rejected(Exception):
     """The provider answered with an HTTP error (or an error inside the stream)."""
 
-    def __init__(self, code, body):
+    def __init__(self, code: int, body: str) -> None:
         super().__init__(f'{code}: {body[:300]}')
         self.code, self.body = code, body
 
-    def detail(self):
+    def detail(self) -> str:
         try:
             err = json.loads(self.body).get('error')
             return str(err.get('message') if isinstance(err, dict) else err)[:300]
@@ -43,24 +46,24 @@ class Rejected(Exception):
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):  # a redirect would carry the key to another address
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:  # a redirect would carry the key to another address
         return None
 
 
 OPENER = urllib.request.build_opener(_NoRedirect)
 
 
-def _env(cfg):
+def _env(cfg: dict[str, Any]) -> str | None:
     """MENDEL_AI_API_KEY applies only to the address MENDEL_AI_BASE_URL names, never to another one."""
     base = (os.environ.get('MENDEL_AI_BASE_URL') or '').rstrip('/')
     return os.environ.get('MENDEL_AI_API_KEY') if base and cfg.get('base_url') == base else None
 
 
-def _key(cfg):
+def _key(cfg: dict[str, Any]) -> str | None:
     return _env(cfg) or cfg.get('key')
 
 
-def status(cfg):
+def status(cfg: dict[str, Any]) -> dict[str, Any]:
     base, models, key = cfg.get('base_url'), cfg.get('models') or [], _key(cfg)
     problem = None if base and models else 'Set the API address and at least one model in AI settings.'
     return {'ready': not problem, 'problem': problem, 'base_url': base,
@@ -70,7 +73,7 @@ def status(cfg):
             'priced': False, 'web_search': False, 'presets': [{'label': a, 'base_url': b} for a, b in PRESETS]}
 
 
-def _base(url):
+def _base(url: str | None) -> str:
     base = (url or '').strip().rstrip('/')
     if not re.fullmatch(r'https?://[\w.-]+(:\d{1,5})?(/[\w./~%-]*)?', base):
         raise ValueError('Give the API address, e.g. https://api.openai.com/v1')
@@ -79,7 +82,7 @@ def _base(url):
     return base
 
 
-def configure(cfg, body):
+def configure(cfg: dict[str, Any], body: dict[str, Any]) -> tuple[dict[str, Any], str]:
     base = _base(body.get('base_url') or cfg.get('base_url'))
     key = (body.get('key') or '').strip() or (cfg.get('key') if base == cfg.get('base_url') else None)  # never re-send a key elsewhere
     models = body.get('models', cfg.get('models') or [])
@@ -101,7 +104,7 @@ def configure(cfg, body):
     return new, note
 
 
-def list_models(cfg, base_url=''):
+def list_models(cfg: dict[str, Any], base_url: str = '') -> list[str]:
     """Model ids the endpoint offers. A different address than the saved one gets no key."""
     base = _base(base_url) if base_url else cfg.get('base_url')
     use = cfg if base == cfg.get('base_url') else {'base_url': base}
@@ -110,7 +113,7 @@ def list_models(cfg, base_url=''):
     return sorted(x.get('id') for x in data.get('data') or [] if isinstance(x, dict) and x.get('id'))
 
 
-def _request(cfg, path, body=None, timeout=600):
+def _request(cfg: dict[str, Any], path: str, body: dict[str, Any] | None = None, timeout: float = 600) -> HTTPResponse:
     headers = {'Content-Type': 'application/json', 'User-Agent': ai.UA,
                'Accept': 'text/event-stream' if body and body.get('stream') else 'application/json'}
     if _key(cfg):
@@ -123,7 +126,8 @@ def _request(cfg, path, body=None, timeout=600):
         raise Rejected(e.code, e.read().decode('utf-8', 'replace')) from None
 
 
-def _turn(cfg, body, emit, check=lambda: None):
+def _turn(cfg: dict[str, Any], body: dict[str, Any], emit: Callable[[dict[str, Any]], None],
+          check: Callable[[], None] = lambda: None) -> tuple[str, list[dict[str, Any]], str | None, dict[str, Any]]:
     """One streamed chat completion -> (text, tool calls, finish reason, usage). check() raises ai.Interrupted once the
     viewer has gone: closing the stream ends the generation there."""
     text, calls, finish, usage = [], {}, None, {}
@@ -163,7 +167,7 @@ def _turn(cfg, body, emit, check=lambda: None):
     return ''.join(text), [calls[i] for i in sorted(calls)], finish, usage
 
 
-def reason(e):
+def reason(e: Exception) -> str:
     if isinstance(e, Rejected):
         if e.code in (401, 403):
             return f'The AI provider did not accept the API key or this model: {e.detail()}'
@@ -179,13 +183,13 @@ def reason(e):
     return f'Something went wrong while answering ({type(e).__name__}); see the server log.'
 
 
-def run(job, emit):
+def run(job: ai.Job, emit: Callable[[dict[str, Any]], None]) -> None:
     d, cfg = job.depth, job.cfg
     tools = [{'type': 'function', 'function': {'name': t['name'], 'description': t['description'],
                                                'parameters': t['parameters']}} for t in job.tools]
     # The loop's state lives on the job, so a question that stopped (an error, a dropped connection, Stop) can go on
     # from its last completed step with everything it found (ai.resume): a turn joins the transcript with its results.
-    s = job.saved
+    s: dict[str, Any] | None = job.saved
     if s is None:
         messages = [{'role': 'system', 'content': ai.system(LITERATURE_HOWTO)}]
         for q, a in job.history_turns():
@@ -240,7 +244,7 @@ def run(job, emit):
     emit(job.done(model=job.model))
 
 
-def _calls(job, s):
+def _calls(job: ai.Job, s: dict[str, Any]) -> None:
     """A turn's tool calls, from where an interruption left them; then the turn and all its results join the
     transcript together."""
     p = s['pending']

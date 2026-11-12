@@ -3,12 +3,13 @@ distribution functions and the exact tests stay right; and the checks on the arg
 import json
 import math
 import unittest
+from typing import Any
 
 from mendel import stats
 
 
 class DistributionTest(unittest.TestCase):
-    def test_against_scipy(self):
+    def test_against_scipy(self) -> None:
         for mine, ref in ((stats.gamma_pq(5, 3)[0], 0.18473675547622787), (stats.gamma_pq(30, 45)[1], 0.0073371992977965626),
                           (stats.betainc(2.5, 3.5, 0.4), 0.4869041915261173), (stats.betainc(50, 0.5, 0.98), 0.15624350786681793),
                           (stats.t_two_tailed(2.3, 7), 0.05499109520437159), (stats.t_ppf(0.975, 4), 2.7764451051977934),
@@ -17,10 +18,10 @@ class DistributionTest(unittest.TestCase):
 
 
 class TestsTest(unittest.TestCase):
-    def p(self, test, **args):
+    def p(self, test: str, **args: Any) -> float:
         return stats.run(test, args)['p_value']
 
-    def test_p_values_match_scipy(self):  # stats rounds p to 3 significant digits
+    def test_p_values_match_scipy(self) -> None:  # stats rounds p to 3 significant digits
         for mine, ref in ((self.p('binomial', successes=9, trials=12), 0.14599609375),
                           (self.p('binomial', successes=1, trials=40, p0=0.2), 0.0024531698153493577),
                           (self.p('binomial', successes=30, trials=100, p0=0.25, alternative='less'), 0.896212761043913),
@@ -38,15 +39,15 @@ class TestsTest(unittest.TestCase):
                           (self.p('z', value=2.1), 0.0357288411256331)):
             self.assertEqual(mine, float(f'{ref:.3g}'))
 
-    def test_poisson_matches_the_exact_test(self):  # R's poisson.test: two-sided by the probabilities, Garwood interval
+    def test_poisson_matches_the_exact_test(self) -> None:  # R's poisson.test: two-sided by the probabilities, Garwood interval
         r = stats.run('poisson', {'observed': 15, 'expected': 8.2})
         self.assertEqual(r['p_value'], 0.0327)
         self.assertEqual(r['effect']['ci95'], [1.024, 3.017])
 
-    def test_benjamini_hochberg(self):
+    def test_benjamini_hochberg(self) -> None:
         self.assertEqual([round(x, 6) for x in stats.bh([0.01, 0.04, 0.03, 0.2])], [0.04, 0.053333, 0.053333, 0.2])
 
-    def test_bad_arguments_say_what_to_fix(self):
+    def test_bad_arguments_say_what_to_fix(self) -> None:
         for test, args in (('anova', {}), ('binomial', {'successes': 3}), ('binomial', {'successes': 3, 'trials': 2}),
                            ('binomial', {'successes': 1.5, 'trials': 4}), ('z', {'value': 1, 'trials': 3}),
                            ('z', {'value': 1, 'sd': 0}), ('z', {'value': 1, 'alternative': 'both'}),
@@ -55,7 +56,7 @@ class TestsTest(unittest.TestCase):
             with self.assertRaises(ValueError, msg=test):
                 stats.run(test, args)
 
-    def test_every_chart_is_drawable(self):
+    def test_every_chart_is_drawable(self) -> None:
         cases = {'binomial': {'successes': 9, 'trials': 12}, 'poisson': {'observed': 480, 'expected': 400.5},
                  'chi_square': {'counts': [3, 9], 'labels': ['AA', 'Aa']}, 'fisher_exact': {'table': [0, 4, 3, 1]},
                  'z': {'value': -3.2, 'alternative': 'less'}, 't_test': {'x': [1, 2, 3], 'y': [2, 4, 9]},
@@ -71,12 +72,12 @@ class TestsTest(unittest.TestCase):
 
 
 class AiFigureTest(unittest.TestCase):
-    def test_forest_plot(self):
+    def test_forest_plot(self) -> None:
         f = stats.ai_figure('forest', 'Odds ratios', 'From the studies read', [{'name': 'OR', 'points': [
             {'x': 'Smith 2020', 'y': 1.4, 'lo': 1.1, 'hi': 1.8}]}], reference=1, log_scale=True)
         self.assertEqual((f['kind'], f['log'], f['refs'][0]['value']), ('forest', True, 1))
 
-    def test_rejects_what_cannot_be_drawn(self):
+    def test_rejects_what_cannot_be_drawn(self) -> None:
         for kind, pts, log in (('scatter', [{'x': 'a', 'y': 1}], False), ('bar', [{'x': 'a', 'y': 'big'}], False),
                                ('bar', [{'x': 'a', 'y': float('nan')}], False), ('forest', [{'x': 'a', 'y': 0}], True),
                                ('bar', [], False)):

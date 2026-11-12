@@ -31,7 +31,10 @@ haplotypes instead of per-site coin flips.
 """
 import functools
 import json
+import sqlite3
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any, Literal, cast
 
 from . import core
 
@@ -42,29 +45,29 @@ PANEL = SPEC['panels'][0]
 MIN_DP, MIN_GQ = 8, 20  # provider PASS depth for reference blocks; usual genotype-quality floor
 
 
-def site(v):
+def site(v: dict[str, Any]) -> core.Site:
     return (v['chrom'], v['pos'], v['ref'], v['alt'])
 
 
 SITES = list(dict.fromkeys(site(v) for t in TRAITS for v in t['variants']))
 
 
-def _ploidy(s, sex):
+def _ploidy(s: core.Site, sex: str | None) -> int:
     return 1 if s[0] == 'MT' or (s[0] in ('X', 'Y') and sex == 'male' and not core.in_par(s[0], s[1])) else 2
 
 
-def _can(d):
+def _can(d: int | None) -> set[int]:
     """Alt alleles (0/1) a diploid parent with alt dosage d can transmit."""
     return {0} if d == 0 else {1} if d == 2 else {0, 1}
 
 
-def _certified(c):
+def _certified(c: Mapping[str, Any]) -> bool:
     """A confident call: PASS hom-ref block or variant with depth >= MIN_DP (variants also GQ >= MIN_GQ)."""
     return c['state'] in ('ref', 'alt') and c.get('filter') == 'PASS' and (c.get('dp') or 0) >= MIN_DP and (
         c['state'] == 'ref' or c.get('gq') is None or c['gq'] >= MIN_GQ)
 
 
-def count(t, dos, sex=None):
+def count(t: dict[str, Any], dos: Sequence[int | None], sex: str | None = None) -> dict[str, Any] | None:
     """Outcome of a count trait from alt dosages (None = no call), or None if a no-call could change it."""
     lo = hi = 0
     for v, d in zip(t['variants'], dos):
@@ -78,14 +81,16 @@ def count(t, dos, sex=None):
     return a if a is b else None
 
 
-def diplotypes(t, dos, phase=None):
+def diplotypes(t: dict[str, Any], dos: Sequence[int | None],
+               phase: Sequence[tuple[int, ...] | None] | None = None) -> dict[tuple[str, str], float]:
     """{(haplotype on copy 0, on copy 1): probability} consistent with alt dosages (None = no call) and, where
     known, per-site phase (paternal, maternal). Weighted by haplotype priors; empty if nothing fits."""
     return dict(_diplotypes(t['key'], tuple(dos), tuple(phase) if phase else None))
 
 
 @functools.cache
-def _diplotypes(key, dos, phase):
+def _diplotypes(key: str, dos: tuple[int | None, ...],
+                phase: tuple[tuple[int, ...] | None, ...] | None) -> tuple[tuple[tuple[str, str], float], ...]:
     out = {}
     for a, ha in BY_KEY[key]['haplotypes'].items():
         for b, hb in BY_KEY[key]['haplotypes'].items():
@@ -96,7 +101,7 @@ def _diplotypes(key, dos, phase):
     return tuple((k, w / s) for k, w in out.items()) if s else ()
 
 
-def phenotypes(t, dips):
+def phenotypes(t: dict[str, Any], dips: dict[tuple[str, str], float]) -> dict[str | None, float]:
     """{value: probability} over diplotypes; None collects pairs without a known phenotype."""
     probs = {}
     for (a, b), w in dips.items():
@@ -105,7 +110,7 @@ def phenotypes(t, dips):
     return probs
 
 
-def predict(dosages, sex=None):
+def predict(dosages: Mapping[core.Site, int | None], sex: str | None = None) -> dict[str, dict[str, Any]]:
     """Genotype-level trait values for one (simulated) person. dosages: {site: alt copies or None}. No I/O."""
     out = {}
     for t in TRAITS:
@@ -116,13 +121,13 @@ def predict(dosages, sex=None):
             continue
         probs = phenotypes(t, diplotypes(t, dos)) if any(d is not None for d in dos) else {}
         known = {k: round(p, 4) for k, p in probs.items() if k is not None and p >= 0.001}
-        top = max(known, key=known.get) if known else None
-        out[t['key']] = {'label': t['label'], 'value': top if top and known[top] >= 0.95 else None,
-                         'probabilities': known if known and (len(known) > 1 or known[top] < 0.9999) else None}
+        top = max(known, key=known.__getitem__) if known else None
+        out[t['key']] = {'label': t['label'], 'value': top if top and known[top] >= 0.95 else None, 'probabilities':
+                         known if known and (len(known) > 1 or known[cast(str, top)] < 0.9999) else None}
     return out
 
 
-def phase_hint(phases):
+def phase_hint(phases: Mapping[core.Site, tuple[int, int] | Literal['het'] | None]) -> dict[core.Site, tuple[int, int]]:
     """For couple.phase on a parent without a trio: {site: (copy 0, copy 1)} for haplotype-trait sites it left
     'het', taken from the most likely diplotype, so simulated gametes carry whole haplotypes (PAV, B, ...).
     phases: {site: (a0, a1) | 'het' | None (no call or site not requested)}; never raises on partial input."""
@@ -139,7 +144,7 @@ def phase_hint(phases):
         dips = diplotypes(t, [None if p is None else 1 if p == 'het' else sum(p) for p in got],
                           [None if p is None or p == 'het' else tuple(p) for p in got])
         if dips:
-            a, b = max(dips, key=dips.get)
+            a, b = max(dips, key=dips.__getitem__)
             out.update({s: (x, y) for s, p, x, y in zip(ss, got, t['haplotypes'][a]['alleles'],
                                                         t['haplotypes'][b]['alleles']) if p == 'het'})
     return out
@@ -147,13 +152,13 @@ def phase_hint(phases):
 
 # ------------------------------------------------------------------ one genome
 
-def run(g, family=True):
+def run(g: core.Genome, family: bool = True) -> dict[str, Any]:
     """family=False: the result without the parents' genomes (no phasing by transmission, no family check)."""
     sites = list(dict.fromkeys(SITES + [site(v) for v in PANEL['variants']]))
     calls = g.genotypes(sites)
     trio = _trio(g) if family else None
     pcalls = [core.Genome(p).genotypes(SITES) for p in trio] if trio else None
-    phase = _phase(g, pcalls) if trio else None
+    phase = _phase(g, pcalls) if pcalls else None
     items = [_item(t, g, calls, phase) for t in SPEC['traits']]
     by = {i['key']: i for i in items}
     abo, rhd = by['abo'], by['rhd']
@@ -190,26 +195,27 @@ def run(g, family=True):
                     {'name': 'NHGRI-EBI GWAS Catalog (effect-allele cross-check)',
                      'url': 'https://www.ebi.ac.uk/gwas/'}],
     }
-    if trio:
+    if trio and pcalls:
         out['family_check'] = family_check(calls, phase, trio, pcalls)
     return out
 
 
-def _trio(g):
+def _trio(g: core.Genome) -> tuple[str, str] | None:
     """(father id, mother id) when both of g's parents are imported, else None."""
     from . import couple
     trio = couple.trio_of(g.id)
     return trio if trio and all((core.GENOMES / p / 'meta.json').exists() for p in trio) else None
 
 
-def _phase(g, pc):
+def _phase(g: core.Genome, pc: list[dict[core.Site, core.Call]]) -> dict[core.Site, tuple[int, int] | None]:
     """{site: (paternal, maternal) alt alleles or None} for haplotype-trait sites; pc = both parents' calls."""
     from . import couple
     sites = [site(v) for t in TRAITS if t['model'] == 'haplotype' for v in t['variants']]
     return _trusted(couple.phase(g, sites), pc)
 
 
-def _trusted(ph, pc):
+def _trusted(ph: Mapping[core.Site, tuple[int, int] | Literal['het'] | None],
+             pc: Sequence[Mapping[core.Site, core.Call]]) -> dict[core.Site, tuple[int, int] | None]:
     """Keep couple.phase's (paternal, maternal) alleles at a heterozygous site only if both parents' calls there are
     certified and could have transmitted them; anything else (a low-quality or Mendelian-inconsistent parental call,
     both parents heterozygous, a no-call) counts as unphased (None)."""
@@ -218,7 +224,7 @@ def _trusted(ph, pc):
             for s, p in ph.items()}
 
 
-def _genotype(v, c):
+def _genotype(v: dict[str, Any], c: Mapping[str, Any]) -> dict[str, Any]:
     """A curated variant as called in this genome, with its certification state."""
     st, d, n = c['state'], c['dosage'], c['ploidy']
     ok, good = st in ('ref', 'alt'), _certified(c)
@@ -234,7 +240,8 @@ def _genotype(v, c):
             'flags': flags, 'freq': v.get('freq')}
 
 
-def _item(t, g, calls, phase):
+def _item(t: dict[str, Any], g: core.Genome, calls: dict[core.Site, core.Call],
+          phase: dict[core.Site, tuple[int, int] | None] | None) -> dict[str, Any]:
     out = {k: t[k] for k in ('key', 'label', 'category', 'evidence')}
     extra = {'about': t['about'], 'population': t.get('population'), 'limitations': t.get('limitations', []),
              'sources': t['sources']}
@@ -264,7 +271,8 @@ def _item(t, g, calls, phase):
     return {**out, 'genotypes': gts, **extra}
 
 
-def _haplotype_item(t, dos, ph, missing, shaky):
+def _haplotype_item(t: dict[str, Any], dos: Sequence[int | None], ph: Sequence[tuple[int, int] | None] | None,
+                    missing: list[str], shaky: bool) -> dict[str, Any]:
     dips = diplotypes(t, dos, ph)
     het = [i for i, d in enumerate(dos) if d == 1]
     phased = bool(ph) and bool(het) and all(ph[i] is not None for i in het)
@@ -276,9 +284,9 @@ def _haplotype_item(t, dos, ph, missing, shaky):
         k = (a, b) if phased else tuple(sorted((a, b), key=order.index))
         merged[k] = merged.get(k, 0) + w
     probs = {k: round(p, 4) for k, p in phenotypes(t, dips).items() if k is not None}
-    top = max(probs, key=probs.get) if probs else None
+    top = max(probs, key=probs.__getitem__) if probs else None
     value = top if top and probs[top] >= 0.95 else None
-    best = max(merged, key=merged.get) if merged and value else None
+    best = max(merged, key=merged.__getitem__) if merged and value else None
     haps = t['haplotypes']
     names = [{'name': h, 'note': haps[h]['note'], 'from': src} for h, src in
              zip(best or (), ('father', 'mother') if phased else (None, None))]
@@ -292,6 +300,7 @@ def _haplotype_item(t, dos, ph, missing, shaky):
                 'population haplotype frequencies: ') + \
             ', '.join(f'{k} {p:.0%}' for k, p in sorted(probs.items(), key=lambda kv: -kv[1])) + '.'
     else:
+        assert best  # a value comes with its most likely diplotype
         text = next(o['text'] for o in t['outcomes'] if o['value'] == value)
         alleles = ' and '.join(f"{n['name']} ({n['note']})" + (f" from your {n['from']}" if n['from'] else '')
                                for n in names)
@@ -311,13 +320,14 @@ def _haplotype_item(t, dos, ph, missing, shaky):
             text += f" Not read: {', '.join(missing)}; " + (
                 'the result holds either way.' if probs[value] >= 0.9999
                 else f'allowing for that, this result is {probs[value]:.1%} likely.')
-    conf = None if value is None else 'medium' if shaky or (not phased and merged[best] < 0.99) else 'high'
+    conf = (None if value is None else  # a value comes with its most likely diplotype, best
+            'medium' if shaky or (not phased and merged[cast(tuple[str, ...], best)] < 0.99) else 'high')
     return {'assessed': value is not None, 'value': value, 'basis': basis, 'result': text, 'confidence': conf,
             'diplotype': '/'.join(best) if best else None, 'haplotypes': names,
             'probabilities': probs if len(probs) > 1 else None}
 
 
-def _rhd(g, t):
+def _rhd(g: core.Genome, t: dict[str, Any]) -> dict[str, Any]:
     """'not assessed' unless a clean PASS deletion covering >= 80% of RHD is called (SV or CNV)."""
     r = t['region']
     span, region = r['end'] - r['start'] + 1, f"{r['chrom']}:{r['start']}-{r['end']}"
@@ -361,7 +371,8 @@ def _rhd(g, t):
     return {'assessed': False, 'value': None, 'confidence': None, 'result': t['not_assessed'] + note, 'advanced': adv}
 
 
-def family_check(calls, phase, trio, pc):
+def family_check(calls: dict[core.Site, core.Call], phase: dict[core.Site, tuple[int, int] | None] | None,
+                 trio: tuple[str, str], pc: list[dict[core.Site, core.Call]]) -> dict[str, Any]:
     """Mendelian consistency of the trait genotypes and ABO alleles with both parents (trio children only).
     trio = (father id, mother id); pc = their calls at SITES."""
     rsid = {site(v): v['rsid'] for t in TRAITS for v in t['variants']}
@@ -382,7 +393,7 @@ def family_check(calls, phase, trio, pc):
             'abo': '/'.join(ok[0]) if ok else None}
 
 
-def kb_step(db):
+def kb_step(db: sqlite3.Connection) -> None:
     """traits_catalog + traits_variants: searchable trait definitions (by label, gene, rsID or position)."""
     db.executescript('''
       DROP TABLE IF EXISTS traits_catalog;
@@ -407,7 +418,7 @@ if __name__ == '__main__':
     import time
     fails = []
 
-    def check(cond, msg):
+    def check(cond: object, msg: str) -> None:
         print(('PASS ' if cond else 'FAIL ') + msg)
         if not cond:
             fails.append(msg)
@@ -428,8 +439,8 @@ if __name__ == '__main__':
           'outcome tables cover every count total and haplotype pair')
 
     # 2) synthetic genotypes through predict()
-    def dosages(**kw):
-        d = {s: 0 for s in SITES}
+    def dosages(**kw: int | None) -> dict[core.Site, int | None]:
+        d: dict[core.Site, int | None] = {s: 0 for s in SITES}
         d.update({site(v): x for v in allv if v['rsid'] in kw for x in [kw[v['rsid']]]})
         return d
 

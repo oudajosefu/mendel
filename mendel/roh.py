@@ -30,11 +30,14 @@ import bisect
 import contextlib
 import json
 import shlex
+import sqlite3
 import subprocess
 import tempfile
 from array import array
+from collections.abc import Iterable, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
+from typing import IO, Any
 
 from . import core
 
@@ -97,7 +100,7 @@ SOURCES = [
 ]
 
 
-def kb_step(db):
+def kb_step(db: sqlite3.Connection) -> None:
     """Build resources/roh/panel.tsv.gz (CHROM POS REF ALT AF, tabix-indexed): common biallelic SNPs, one record
     per position, REF matching our reference, outside GIAB difficult regions. Downloads the 1000 Genomes sites file
     (~1 GB, deleted afterwards) and reads one ~70 MB remote region of dbSNP; keeps ~30 MB. Adds no KB tables."""
@@ -110,6 +113,7 @@ def kb_step(db):
     stats = {'sites': 0, 'ambiguous': 0, 'difficult': 0}
     with tempfile.TemporaryDirectory() as wd, open(tmp, 'wb') as fo, \
             subprocess.Popen(['bgzip', '-c'], stdin=subprocess.PIPE, stdout=fo, text=True) as bg:
+        assert bg.stdin  # stdin=PIPE
         for src, tag in ((kg, 'AF'), (DBSNP, 'CAF')):  # (htslib saves remote indexes in the working directory)
             cmd = (f'cd {shlex.quote(wd)} && set -o pipefail; bcftools view {shlex.join(SELECT[tag])} -Ou {shlex.quote(str(src))} | '
                    f'bcftools norm -c x -f {shlex.quote(str(core.REF))} -Ou - | bcftools query -f "%CHROM\\t%POS\\t%REF\\t%ALT\\t%{tag}\\n" -')
@@ -136,7 +140,7 @@ def kb_step(db):
     PANEL.with_suffix('.json').write_text(json.dumps({'sources': [KG, DBSNP], 'maf': MAF, **stats}))
 
 
-def _emit(out, row, stats):
+def _emit(out: IO[str], row: list[Any], stats: dict[str, int]) -> None:
     c, p, r, a, f = row
     if f is None:
         stats['ambiguous'] += 1
@@ -148,7 +152,7 @@ def _emit(out, row, stats):
             stats['sites'] += 1
 
 
-def _genotype(args):
+def _genotype(args: tuple[Path, str, str, Path]) -> tuple[str, str, Sequence[int], list[int]]:
     """Panel genotypes of one chromosome (or region) from a gVCF -> (chrom, VCF text, called positions, counts).
 
     A variant record decides the panel sites it touches and a reference block never overrides it; failed or
@@ -205,7 +209,8 @@ def _genotype(args):
     return chrom, ''.join(text), called, counts
 
 
-def runs(gvcf, regions, panel=PANEL):
+def runs(gvcf: Path, regions: dict[str, str],
+         panel: Path = PANEL) -> tuple[list[list[Any]], dict[str, Sequence[int]], list[int]]:
     """bcftools roh on panel genotypes. regions: {chrom: region}. Returns (runs, called, counts) where runs are
     tidied [chrom, start, end, n_sites, quality] and called = {chrom: sorted called positions}."""
     called, counts = {}, [0, 0, 0]
@@ -215,6 +220,7 @@ def runs(gvcf, regions, panel=PANEL):
         # Upgrade: -m with the HapMap GRCh38 map in resources/maps plus -M scaling, re-validated on the trio.
         p = subprocess.Popen(['bcftools', 'roh', '-G30', '--AF-tag', 'AF', '-O', 'r', '-o', out, '-'],
                              stdin=subprocess.PIPE, stderr=err, text=True)
+        assert p.stdin  # stdin=PIPE
         try:
             p.stdin.write('##fileformat=VCFv4.2\n' + ''.join(f'##contig=<ID={c}>\n' for c in regions) +
                           '##INFO=<ID=AF,Number=A,Type=Float,Description="1000 Genomes allele frequency">\n'
@@ -236,7 +242,7 @@ def runs(gvcf, regions, panel=PANEL):
     return tidy([(c, int(a), int(b), float(q)) for _, _, c, a, b, _, _, q in raw], called), called, counts
 
 
-def tidy(raw, called):
+def tidy(raw: Iterable[tuple[str, int, int, float]], called: Mapping[str, Sequence[int]]) -> list[list[Any]]:
     """Split runs where no panel site was called for more than GAP (not assessed there).
     raw: [(chrom, start, end, quality)] -> [[chrom, start, end, n_sites, quality]]."""
     out = []
@@ -251,23 +257,23 @@ def tidy(raw, called):
     return out
 
 
-def callable_length(called):
+def callable_length(called: Mapping[str, Sequence[int]]) -> int:
     """Sequence spanned by called panel sites, gaps > GAP excluded."""
     return sum(d for cp in called.values() for d in (b - a for a, b in zip(cp, cp[1:])) if d <= GAP)
 
 
-def x_coverage(rs, called):
+def x_coverage(rs: list[list[Any]], called: Mapping[str, Sequence[int]]) -> float:
     """Share of the callable X covered by runs >= 1 Mb: ~1 for a single (male) X, well below 1 for two copies."""
     return round(sum(b - a + 1 for c, a, b, n, q in rs if c == 'X' and b - a + 1 >= MIN_LEN) /
                  max(1, callable_length({'X': called['X']})), 3)
 
 
-def band(froh):
+def band(froh: float) -> dict[str, Any]:
     _, key, label, rel, exp, text = next(b for b in BANDS if froh < b[0])
     return {'key': key, 'label': label, 'relationship': rel, 'expected': exp and round(exp, 4), 'text': text}
 
 
-def size_classes(segs):
+def size_classes(segs: list[dict[str, Any]]) -> dict[str, dict[str, float]]:
     out = {k: {'n': 0, 'mb': 0.0} for k in ('1-2', '2-5', '5-10', '>10')}
     for s in segs:
         mb = s['length_mb']
@@ -277,7 +283,7 @@ def size_classes(segs):
     return out
 
 
-def expected_f(g):
+def expected_f(g: core.Genome) -> dict[str, Any] | None:
     """A child's expected F is the kinship of its parents (family module's KING-robust estimate)."""
     p = core.DATA / 'family' / 'family.json'
     if not p.exists():
@@ -293,7 +299,7 @@ def expected_f(g):
     return None
 
 
-def carrier_genes(g, segs):
+def carrier_genes(g: core.Genome, segs: list[dict[str, Any]]) -> dict[str, Any] | None:
     """Carrier-panel genes (the carrier module's `genes`, keyed by symbol; a list of {symbol} also works)
     overlapping runs >= 1 Mb, where both copies are identical: a recessive variant there would be homozygous."""
     genes = (g.result('carrier') or {}).get('genes') or {}
@@ -308,7 +314,7 @@ def carrier_genes(g, segs):
     return {'panel': len(syms), 'in_roh': len(hit), 'symbols': hit}
 
 
-def run(g, panel=PANEL):
+def run(g: core.Genome, panel: Path = PANEL) -> dict[str, Any]:
     if not Path(panel).exists():
         raise RuntimeError('ROH SNP panel missing: run `python -m mendel setup`.')
     regions = {c: c for c in core.AUTOSOMES}
@@ -398,13 +404,13 @@ def run(g, panel=PANEL):
     return out
 
 
-def _selfcheck():
+def _selfcheck() -> bool:
     """python3 -m mendel.roh: synthetic checks, then sanity and family checks on the imported genomes."""
     global MIN_CALLABLE
     import random
     ok = True
 
-    def check(name, cond, detail=''):
+    def check(name: str, cond: bool, detail: object = '') -> None:
         nonlocal ok
         ok &= bool(cond)
         print(f"{'PASS' if cond else 'FAIL'} {name}{' (' + str(detail) + ')' if detail != '' else ''}")
@@ -429,7 +435,7 @@ def _selfcheck():
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
 
-        def write(name, rows, panel_rows):
+        def write(name: str, rows: list[str], panel_rows: Iterable[tuple[int, int, float]]) -> tuple[Path, Path]:
             (tmp / f'{name}.vcf').write_text('\n'.join(hdr + rows) + '\n')
             (tmp / f'{name}.tsv').write_text(''.join(f'{c}\t{p}\tA\tG\t{f}\n' for c, p, f in panel_rows))
             core.run(['bgzip', '-f', tmp / f'{name}.vcf'])
@@ -527,7 +533,7 @@ def _selfcheck():
     return ok
 
 
-def _parents_ibs0(segs, father, mother):
+def _parents_ibs0(segs: list[dict[str, Any]], father: str, mother: str) -> tuple[float, float] | None:
     """Opposite-homozygote (IBS0) rate between the parents inside vs outside a child's runs >= 1.5 Mb, from the
     family module's genotype matrix. Autozygous runs copy one ancestral haplotype that both parents carry, so
     IBS0 between the parents must (nearly) vanish there."""

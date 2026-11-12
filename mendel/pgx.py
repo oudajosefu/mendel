@@ -33,6 +33,9 @@ import re
 import sqlite3
 import tempfile
 from collections import Counter
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from pathlib import Path
+from typing import Any
 
 from . import core, kb
 
@@ -98,7 +101,7 @@ NOT_ASSESSED = {
               'optional).')}
 
 
-def kb_step(db):
+def kb_step(db: sqlite3.Connection) -> None:
     """Table pgx_sites: every allele-defining position (PharmCAT definitions + CPIC MT-RNR1 variants), its REF check
     against our reference, and the normalised site(s) (atoms) each allele has in variants.vcf.gz."""
     db.executescript('''
@@ -106,7 +109,7 @@ def kb_step(db):
       CREATE TABLE pgx_sites(gene TEXT, idx INT, chrom TEXT, pos INT, rsid TEXT, ref TEXT, allele TEXT, atoms TEXT,
                              ref_ok INT);
       CREATE INDEX pgx_sites_gene ON pgx_sites(gene);''')
-    rows = []
+    rows: list[list[Any]] = []
     for gene, variants in _raw_positions():
         for i, v in enumerate(variants):
             chrom, pos, ref = v['chromosome'].removeprefix('chr'), v['position'], v['ref']
@@ -123,7 +126,7 @@ def kb_step(db):
                    [r[:7] + [json.dumps(r[7]), r[8]] for r in rows])
 
 
-def _raw_positions():
+def _raw_positions() -> Iterator[tuple[str, list[dict[str, Any]]]]:
     """(gene, variants) from the PharmCAT definitions (+ exemption extra positions) and MT-RNR1."""
     for f in sorted(PGX.glob('*_translation.json')):
         d = json.loads(f.read_text())
@@ -132,7 +135,7 @@ def _raw_positions():
 
 
 @functools.cache
-def _mt_variants():
+def _mt_variants() -> list[dict[str, Any]]:
     """CPIC MT-RNR1 variants (names like m.1555A>G, m.961T>del) as VCF-style positions; 'names' maps alt -> name."""
     out = {}
     for name in json.loads((PGX / 'MT_RNR1.json').read_text())['haplotypes']:
@@ -150,7 +153,7 @@ def _mt_variants():
     return [out[k] for k in sorted(out)]
 
 
-def _normalise(recs):
+def _normalise(recs: Sequence[core.Site]) -> list[list[str | int]]:
     """bcftools norm (left-align, trim) of (chrom, pos, ref, alt) records against our reference."""
     if not recs:
         return []
@@ -171,7 +174,7 @@ def _normalise(recs):
 
 
 @functools.cache
-def _sites():
+def _sites() -> dict[str, dict[int, dict[str, Any]]]:
     """pgx_sites grouped as {gene: {idx: position}} (built on first use if setup has not run yet)."""
     db = kb.connect()
     try:
@@ -189,16 +192,16 @@ def _sites():
 
 
 @functools.cache
-def _json(name):
+def _json(name: str) -> Any:
     return json.loads((PGX / name).read_text())
 
 
-def _exemptions():
+def _exemptions() -> dict[str, Any]:
     return _json('exemptions.json')
 
 
 @functools.cache
-def definition(gene):
+def definition(gene: str) -> dict[str, Any]:
     """A gene's positions (with normalised atoms) and named alleles after PharmCAT's exemptions."""
     sites = _sites()[gene]
     if gene == 'MT-RNR1':
@@ -220,20 +223,20 @@ def definition(gene):
             'priorities': ex.get('unphasedDiplotypePriorities', []), 'version': d['version']}
 
 
-def _expand(x):
+def _expand(x: str) -> frozenset[str]:
     """Alleles a definition cell accepts: IUPAC wobbles, 'A or B' repeat wobbles, else itself."""
     if len(x) == 1 and x in IUPAC:
         return frozenset(IUPAC[x])
     return frozenset(x.split(' or '))
 
 
-def label(p):
+def label(p: dict[str, Any]) -> str:
     return p['rsid'] or f"{p['chrom']}:{p['pos']}"
 
 
 # --- genotypes -----------------------------------------------------------------------------------------------------
 
-def observe(g, defs):
+def observe(g: core.Genome, defs: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
     """Genotype every position of the given definitions: {gene: [obs]} with obs = {'gt': tuple of definition alleles
     (one per copy) or None, 'why', 'as_ref' (genotype if undocumented alleles are read as reference), 'dp', 'flags'}."""
     positions = [p for d in defs for p in d['positions'] + d['extra']]
@@ -245,7 +248,7 @@ def observe(g, defs):
            {d['gene'] + ':extra': [obs[id(p)] for p in d['extra']] for d in defs if d['extra']}
 
 
-def _records(path, atoms):
+def _records(path: Path, atoms: Iterable[core.Site]) -> dict[str, list[dict[str, Any]]]:
     """Variant records overlapping the sites, by chromosome (to spot undocumented alleles and spanning deletions)."""
     with tempfile.NamedTemporaryFile('w', suffix='.tsv', delete=False) as t:
         for c, p in sorted({a[:2] for a in atoms}, key=lambda x: (core.CHROMS.index(x[0]), x[1])):
@@ -262,11 +265,12 @@ def _records(path, atoms):
     return {c: list(v.values()) for c, v in out.items()}
 
 
-def _snv(r, a):
+def _snv(r: str, a: str) -> bool:
     return len(r) == len(a) == 1
 
 
-def _genotype(p, calls, recs, ploidy):
+def _genotype(p: dict[str, Any], calls: Mapping[core.Site, Mapping[str, Any]], recs: dict[str, list[dict[str, Any]]],
+              ploidy: int) -> dict[str, Any]:
     """One position's genotype as definition alleles, or None with the reason (never assumes reference)."""
     own = {a for al in p['alts'].values() for a in al}
     at = {a[1]: _snv(a[2], a[3]) for a in own}
@@ -330,20 +334,21 @@ def _genotype(p, calls, recs, ploidy):
     return o | {'gt': gt}
 
 
-def _balance(rec, recs=()):
+def _balance(rec: dict[str, Any] | None, recs: Iterable[dict[str, Any]] = ()) -> float | None:
     """Alt read fraction of a call (None without usable AD, or below 10 reads). Reads of other alt alleles called at
     the same position count in the total, so each allele of a split 1/2 call reads about 0.5 rather than 1.0."""
-    def ad(r):
+    def ad(r: dict[str, Any]) -> list[int]:
         return [int(x) for x in r.get('ad', '.').split(',') if x.isdigit()]
     own = ad(rec or {})
     if len(own) != 2:
         return None
+    assert rec  # an AD pair comes from a record
     total = sum(own) + sum(ad(r)[1] for r in recs if r is not rec and r['pos'] == rec['pos'] and '1' in r['gt']
                            and len(ad(r)) == 2)
     return own[1] / total if total >= 10 else None
 
 
-def _flags(p, atom, call, ab, ploidy):
+def _flags(p: dict[str, Any], atom: core.Site, call: Mapping[str, Any], ab: float | None, ploidy: int) -> list[str]:
     flags = []
     if call.get('dp') is not None and call['dp'] < 15:
         flags.append('low depth')
@@ -361,7 +366,7 @@ def _flags(p, atom, call, ab, ploidy):
 
 # --- matching ------------------------------------------------------------------------------------------------------
 
-def match(d, geno):
+def match(d: dict[str, Any], geno: list[Any]) -> list[tuple[int, tuple[str, ...]]]:
     """PharmCAT's Named Allele Matcher on unphased genotypes: [(score, (allele1, allele2))], best first.
 
     Alleles whose defining positions are all missing drop out; unspecified positions take the reference allele
@@ -405,15 +410,16 @@ def match(d, geno):
     return sorted(out, key=lambda x: -x[0])
 
 
-def _order(d):
+def _order(d: dict[str, Any]) -> Callable[[str], tuple[int, int, str]]:
     """Star alleles in numeric order (*2/*17/*38), otherwise the reference allele first."""
-    def key(name):
+    def key(name: str) -> tuple[int, int, str]:
         m = re.match(r'\*(\d+)(.*)', name)
         return (0, int(m[1]), m[2]) if m else (1, name != d['reference'], name)
     return key
 
 
-def _top(d, cands, geno, notes):
+def _top(d: dict[str, Any], cands: list[tuple[int, tuple[str, ...]]], geno: list[Any],
+         notes: list[str]) -> list[tuple[str, ...]]:
     """Top-scoring diplotypes; NAT2's unphased priority list overrides scores like PharmCAT."""
     if not cands:
         return []
@@ -431,11 +437,12 @@ def _top(d, cands, geno, notes):
     return [dip for s, dip in cands if s == cands[0][0]]
 
 
-def _lowest_function(d, geno, notes):
+def _lowest_function(d: dict[str, Any], geno: list[Any], notes: list[str]) -> tuple[list[tuple[str, ...]], str | None]:
     """PharmCAT's DPYD/RYR1 rule: list the variant alleles found (twice if homozygous), then use the two with the
     lowest function (DPYD activity value; RYR1 malignant hyperthermia associated first), presumed in trans."""
     gene = d['gene']
     ph = phenotypes(gene)
+    assert ph  # DPYD and RYR1 have phenotype maps
     found = []
     for name, al in d['alleles'].items():
         idx = [i for i, x in enumerate(al) if x is not None]
@@ -472,7 +479,7 @@ def _lowest_function(d, geno, notes):
 # --- phenotypes ----------------------------------------------------------------------------------------------------
 
 @functools.cache
-def phenotypes(gene):
+def phenotypes(gene: str) -> dict[str, Any] | None:
     f = PGX / f"{gene.replace('-', '_')}.json"
     if not f.exists():
         return None
@@ -481,7 +488,7 @@ def phenotypes(gene):
             'diplotypes': {frozenset((k, int(n)) for k, n in x['diplotypekey'].items()): x for x in d['diplotypes']}}
 
 
-def describe(gene, alleles, sub=None):
+def describe(gene: str, alleles: Sequence[str], sub: dict[str, Any] | None = None) -> dict[str, Any]:
     """Phenotype of one diplotype (alleles: 1 for haploid, 2 for diploid) from PharmCAT's phenotype map."""
     alleles = [(sub or {}).get(a, a) for a in alleles]
     ph = phenotypes(gene)
@@ -494,7 +501,7 @@ def describe(gene, alleles, sub=None):
             'activity_score': rec and rec['activityScore'], 'lookup': rec and rec['lookupkey']}
 
 
-def call_gene(gene, obs, extra=()):
+def call_gene(gene: str, obs: list[dict[str, Any]], extra: Sequence[dict[str, Any]] = ()) -> dict[str, Any]:
     """Call one gene from its per-position observations (see observe()); returns the gene row."""
     d = definition(gene)
     notes, geno, undoc = [], [], []
@@ -554,7 +561,7 @@ def call_gene(gene, obs, extra=()):
     return row
 
 
-def _missing_note(missing, total):
+def _missing_note(missing: list[dict[str, Any]], total: int) -> list[str]:
     if not missing:
         return []
     names = ', '.join(label(p) for p in missing[:8]) + (', ...' if len(missing) > 8 else '')
@@ -562,7 +569,7 @@ def _missing_note(missing, total):
             f'({names}); an allele defined there would be missed.']
 
 
-def _summarise(row):
+def _summarise(row: dict[str, Any]) -> None:
     dips = row['diplotypes']
     row['diplotype'] = ' or '.join(x['diplotype'] for x in dips)
     phens = list(dict.fromkeys(x['phenotype'] for x in dips))
@@ -572,7 +579,7 @@ def _summarise(row):
     row['ambiguous'] = len(dips) > 1
 
 
-def _variant(gene, p, gt, o):
+def _variant(gene: str, p: dict[str, Any], gt: tuple[str, ...], o: dict[str, Any]) -> dict[str, Any]:
     alts = [a for a in gt if a != p['ref']]
     zyg = 'hemi' if len(gt) == 1 else 'hom' if len(alts) == 2 and alts[0] == alts[1] else 'het'
     flags = o['flags']
@@ -582,7 +589,7 @@ def _variant(gene, p, gt, o):
             'filter': 'PASS', 'confidence': conf, 'flags': flags}
 
 
-def _confidence(row, d, missing, geno):
+def _confidence(row: dict[str, Any], d: dict[str, Any], missing: list[dict[str, Any]], geno: list[Any]) -> str:
     lookups = {x['lookup'] for x in row['diplotypes']}
     flags = [f for v in row['variants'] for f in v['flags']]
     para = sum('lowmap_segdup' in core.difficult(p['chrom'], p['pos']) for p in d['positions']) / len(d['positions'])
@@ -598,13 +605,14 @@ def _confidence(row, d, missing, geno):
 
 # --- MT-RNR1 -------------------------------------------------------------------------------------------------------
 
-def call_mt(obs):
+def call_mt(obs: list[dict[str, Any]]) -> dict[str, Any]:
     """MT-RNR1 from MT calls: any CPIC increased-risk variant -> increased risk, else uncertain, else normal; normal
     only if the three increased-risk positions were confidently called."""
     d = definition('MT-RNR1')
     found = [d['names'][(i, o['gt'][0])] for i, (p, o) in enumerate(zip(d['positions'], obs))
              if o['gt'] and o['gt'][0] != p['ref']]
     ph = phenotypes('MT-RNR1')
+    assert ph  # definition() above read the same MT_RNR1.json
     risk = {n: ph['haplotypes'][n] for n in found}
     missing = [p for p, o in zip(d['positions'], obs) if not o['gt']]
     key_missing = [n for (i, a), n in d['names'].items() if not obs[i]['gt']
@@ -633,12 +641,12 @@ def call_mt(obs):
 
 # --- recommendations -----------------------------------------------------------------------------------------------
 
-def _plain(text):
+def _plain(text: str | None) -> str:
     text = re.sub(r'Learn more about the [\w ]+ tag\s*\(opens in new window\)', ' ', text or '')  # ClinPGx UI residue
     return re.sub(r'\s+', ' ', html.unescape(re.sub(r'<[^>]+>', ' ', text))).strip()
 
 
-def _acts(rec, headline=False):
+def _acts(rec: dict[str, Any], headline: bool = False) -> bool:
     """Does a recommendation change prescribing? Only one ClinPGx tagged as dosing, alternate-drug or other guidance
     can, and only if its wording (with headline=True: its first sentence) is more than 'prescribe as usual'."""
     sents = [s for s in re.split(r'(?<=\.)\s+', _plain(rec['text']['html']).replace('"', '')) if s]
@@ -646,7 +654,7 @@ def _acts(rec, headline=False):
             and not all(STANDARD.fullmatch(s) for s in sents[:1 if headline else None]))
 
 
-def _addressed(text, rows):
+def _addressed(text: str, rows: list[dict[str, Any]]) -> bool:
     """Is a label's advice meant for this person? FDA texts matched to intermediate metabolizers often only advise
     poor metabolizers ("consider a dose reduction in poor metabolizers")."""
     named = {w.lower() for w in PHENOTYPE_WORDS.findall(text)}
@@ -654,7 +662,7 @@ def _addressed(text, rows):
     return not named or bool(named & mine)
 
 
-def _fits(want, opt):
+def _fits(want: Any, opt: dict[str, Any]) -> bool:
     if want == 'No Result':
         return opt['value'] == 'No Result'
     if opt['value'] == 'No Result':
@@ -666,7 +674,7 @@ def _fits(want, opt):
     return opt['value'] == want
 
 
-def recommendations(rows):
+def recommendations(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """CPIC, DPWG and FDA recommendations for the person's results, matched like PharmCAT: diplotype-specific
     lookup keys first, then phenotype / activity score; 'No Result' for genes not called or not assessed."""
     none = [{'value': 'No Result', 'key': None, 'diplotype': None}]
@@ -745,11 +753,11 @@ def recommendations(rows):
 
 # --- PharmCAT messages ---------------------------------------------------------------------------------------------
 
-def _message(rule):
+def _message(rule: str) -> str:
     return next(m['message'] for m in _json('messages.json') if m['rule_name'] == rule)
 
 
-def _gene_messages(row, d, geno):
+def _gene_messages(row: dict[str, Any], d: dict[str, Any], geno: list[Any]) -> list[str]:
     """PharmCAT's gene-level warnings that apply (ambiguity of unphased calls, missing key positions)."""
     out = []
     called = {a for x in row['diplotypes'] for a in x['alleles']}
@@ -774,7 +782,7 @@ def _gene_messages(row, d, geno):
     return out
 
 
-def _drug_messages(drug, group):
+def _drug_messages(drug: str, group: dict[str, dict[str, Any]]) -> list[str]:
     out = []
     for m in _json('messages.json'):
         mt = m['matches']
@@ -786,7 +794,7 @@ def _drug_messages(drug, group):
 
 # --- CYP2D6 (advanced only) ----------------------------------------------------------------------------------------
 
-def cyp2d6(g, obs):
+def cyp2d6(g: core.Genome, obs: list[dict[str, Any]]) -> dict[str, Any]:
     """SNV/indel-only CYP2D6 call (PharmCAT 'research mode' equivalent) plus SV/CNV records over the gene: never used
     for drugs, shown only in the advanced view."""
     d = definition('CYP2D6')
@@ -824,7 +832,7 @@ def cyp2d6(g, obs):
 
 # --- module entry --------------------------------------------------------------------------------------------------
 
-def run(g):
+def run(g: core.Genome) -> dict[str, Any]:
     """Pharmacogenomic result for genome g (see the module docstring for the keys)."""
     defs = [definition(x) for x in GENES + ('CYP2D6', 'MT-RNR1')]
     obs = observe(g, defs)
@@ -869,13 +877,13 @@ def run(g):
             'limitations': LIMITATIONS, 'sources': SOURCES}
 
 
-def _typical(row):
+def _typical(row: dict[str, Any]) -> bool:
     phen = row['phenotype'] or ''
     return phen in TYPICAL or (row['gene'], phen) == ('NAT2', 'Rapid Metabolizer') or row['gene'] == 'CFTR'
 
 
 @functools.cache
-def _guideline_genes():
+def _guideline_genes() -> dict[str, set[tuple[str, tuple[str, ...]]]]:
     out = {}
     for x in _json('prescribing_guidance.json')['guidelines']:
         if x['recommendations']:
@@ -885,18 +893,18 @@ def _guideline_genes():
     return out
 
 
-def _guided(drug, gene):
+def _guided(drug: str, gene: str) -> bool:
     """Does CPIC or DPWG give advice for this drug and gene?"""
     return any(s != 'FDA' and drug in chems for s, chems in _guideline_genes().get(gene, ()))
 
 
-def _evidence(gene):
+def _evidence(gene: str) -> str:
     srcs = {s for s, _ in _guideline_genes().get(gene, ())}
     return ('CPIC guideline' if 'CPIC' in srcs else 'DPWG guideline' if 'DPWG' in srcs else 'FDA label'
             if 'FDA' in srcs else 'informational')
 
 
-def _drugs_for(gene):
+def _drugs_for(gene: str) -> list[str]:
     return sorted({c for s, chems in _guideline_genes().get(gene, ()) if s in ('CPIC', 'DPWG') for c in chems})
 
 
@@ -932,7 +940,8 @@ SOURCES = [
 
 # --- self-check ----------------------------------------------------------------------------------------------------
 
-def _synthetic(gene, ploidy=2, missing=(), **calls):
+def _synthetic(gene: str, ploidy: int = 2, missing: tuple[str, ...] = (),
+               **calls: tuple[str, ...]) -> list[dict[str, Any]]:
     """Observations for a synthetic genome: reference everywhere except rsid=genotype (tuple) or rsid=None."""
     d = definition(gene)
     obs = []
@@ -944,15 +953,15 @@ def _synthetic(gene, ploidy=2, missing=(), **calls):
     return obs
 
 
-def _selfcheck():
+def _selfcheck() -> bool:
     ok = True
 
-    def check(name, cond):
+    def check(name: str, cond: object) -> None:
         nonlocal ok
         print('PASS' if cond else 'FAIL', name)
         ok = ok and bool(cond)
 
-    def call(gene, **kw):
+    def call(gene: str, **kw: Any) -> dict[str, Any]:
         return call_gene(gene, _synthetic(gene, **kw))
 
     sites = _sites()
@@ -964,7 +973,7 @@ def _selfcheck():
           sites['UGT1A1'][1]['alts']['CATAT'] == [('2', 233760233, 'C', 'CAT')])
     check('RYR1 MNP split into SNVs', sites['RYR1'][286]['alts']['AA'] == [('19', 38580039, 'T', 'A'),
                                                                              ('19', 38580040, 'T', 'A')])
-    one = dict(rs3758581=('G', 'G'))
+    one: dict[str, Any] = dict(rs3758581=('G', 'G'))
     r = call('CYP2C19', rs12769205=('A', 'G'), rs4244285=('G', 'A'), **one)
     check(f"CYP2C19 *1/*2 -> Intermediate Metabolizer ({r['diplotype']}: {r['phenotype']})",
           r['diplotype'] == '*1/*2' and r['phenotype'] == 'Intermediate Metabolizer' and r['confidence'] == 'high')
@@ -1046,7 +1055,7 @@ def _selfcheck():
     check('CPIC clopidogrel advice for CYP2C19 IM is actionable', clop['action'] and
           clop['recommendations'][0]['source'] == 'CPIC')
 
-    def acts(*rows):
+    def acts(*rows: dict[str, Any]) -> set[str]:
         return {dr['drug'] for dr in recommendations(list(rows)) if dr['action']}
     check('CYP2C19 IM: label advice addressed to poor metabolizers (brivaracetam) is not applied',
           'brivaracetam' not in acts(r) and 'clopidogrel' in acts(r))
@@ -1070,7 +1079,7 @@ def _selfcheck():
     p = next(p for p in definition('TPMT')['positions'] if p['rsid'] == 'rs1142345')
     (ac,), (ag,) = p['alts']['C'], p['alts']['G']
 
-    def rec(a, gt, ad, flt='PASS'):
+    def rec(a: core.Site, gt: str, ad: str, flt: str = 'PASS') -> dict[str, Any]:
         return {'pos': a[1], 'ref': a[2], 'alt': a[3], 'filter': flt, 'gt': gt, 'ad': ad}
     calls = {ac: {'state': 'alt', 'dosage': 1, 'gt': '1/0', 'filter': 'PASS', 'dp': 29},
              ag: {'state': 'alt', 'dosage': 1, 'gt': '0/1', 'filter': 'PASS', 'dp': 29}}

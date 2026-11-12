@@ -9,14 +9,19 @@ import sys
 import tempfile
 import threading
 import traceback
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from collections.abc import Callable
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any, TypeVar, cast
 from urllib.parse import parse_qs, unquote
 
 from . import core
 
+# a route: fn(handler, *path groups, **query parameters) -> JSON, or ... when it has sent its own response
+Route = TypeVar('Route', bound=Callable[..., Any])
+
 WEB = core.ROOT / 'web' / 'dist'  # the UI, built from web/src and committed: running Mendel needs no Node.js
-ROUTES = []
+ROUTES: list[tuple[str, re.Pattern[str], Callable[..., Any]]] = []
 HOST = re.compile(r'(127\.0\.0\.1|localhost|\[::1\])(:\d{1,5})?')  # DNS-rebinding guard: loopback names only
 GENOME_PARAMS = ('a', 'b', 'genome')  # query parameters naming a genome; feature modules build file paths from them
 CSP = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; "
@@ -25,18 +30,18 @@ TYPES = {'.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css'}  # 
 MAX_JSON = 1 << 16
 RESERVE = 2 << 30  # free disk space an upload must leave
 _LOCK = threading.Lock()  # guards _ACTIVE
-_ACTIVE = set()  # ids of genomes this process is importing or analysing
+_ACTIVE: set[str] = set()  # ids of genomes this process is importing or analysing
 _JOBS = threading.Lock()  # one import/analysis/family run at a time: they share data/family (and the CPU)
 
 
-def route(method, pattern):
-    def deco(fn):
+def route(method: str, pattern: str) -> Callable[[Route], Route]:
+    def deco(fn: Route) -> Route:
         ROUTES.append((method, re.compile(f'^{pattern}$'), fn))
         return fn
     return deco
 
 
-def is_genome(gid):  # ids are ingest.slug()s: no '.', '/' or upper case (an alias on case-insensitive disks)
+def is_genome(gid: str) -> bool:  # ids are ingest.slug()s: no '.', '/' or upper case (an alias on case-insensitive disks)
     return bool(re.fullmatch(r'[a-z0-9-]+', gid or '')) and (core.GENOMES / gid / 'meta.json').exists()
 
 
@@ -44,26 +49,26 @@ class Handler(BaseHTTPRequestHandler):
     server_version, sys_version = 'Mendel', ''
     timeout = 300  # a stalled client (e.g. mid-upload) gives back its thread, temp file and claimed id
 
-    def log_message(self, fmt, *args):  # quiet
+    def log_message(self, format: str, *args: Any) -> None:  # quiet
         pass
 
-    def do_GET(self):
+    def do_GET(self) -> None:
         self.dispatch('GET')
 
-    def do_POST(self):
+    def do_POST(self) -> None:
         self.dispatch('POST')
 
-    def do_DELETE(self):
+    def do_DELETE(self) -> None:
         self.dispatch('DELETE')
 
-    def dispatch(self, method):
+    def dispatch(self, method: str) -> None:
         host = self.headers.get('Host') or ''
         if not HOST.fullmatch(host):  # DNS-rebinding guard
             return self.send(403, {'error': 'forbidden host'})
         path, _, qs = self.path.partition('?')
         if not path.startswith('/api/'):
             if method == 'GET' and not host.startswith('127.0.0.1'):  # the browser keeps opt-ins per address, so the
-                return self.moved(f'http://127.0.0.1:{self.server.server_address[1]}{self.path}')  # UI has only one
+                return self.moved(f'http://127.0.0.1:{cast(HTTPServer, self.server).server_port}{self.path}')  # UI has only one
             return self.static(path) if method == 'GET' else self.send(405, {'error': 'method not allowed'})
         if self.headers.get('Sec-Fetch-Site', 'same-origin') not in ('same-origin', 'none'):  # another site's page
             return self.send(403, {'error': 'cross-site request'})
@@ -92,19 +97,19 @@ class Handler(BaseHTTPRequestHandler):
                 return None if out is ... else self.send(200, out)
         self.send(404, {'error': 'no such endpoint'})
 
-    def end_headers(self):  # every response, including the stdlib's own error pages
+    def end_headers(self) -> None:  # every response, including the stdlib's own error pages
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('Referrer-Policy', 'no-referrer')  # link-outs don't tell sites what was being viewed
         super().end_headers()
 
-    def moved(self, url):
+    def moved(self, url: str) -> None:
         self.send_response(307)
         self.send_header('Location', url)
         self.send_header('Content-Length', '0')
         self.send_header('Cache-Control', 'no-store')
         self.end_headers()
 
-    def send(self, code, obj):
+    def send(self, code: int, obj: Any) -> None:
         body = json.dumps(obj, separators=(',', ':'), default=str).encode()
         self.send_response(code)
         self.send_header('Content-Type', 'application/json')
@@ -114,7 +119,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def static(self, path):
+    def static(self, path: str) -> None:
         try:
             f = (WEB / path.lstrip('/')).resolve()
             if not f.is_relative_to(WEB.resolve()) or not f.is_file():
@@ -130,7 +135,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def body_json(self, limit=MAX_JSON):
+    def body_json(self, limit: int = MAX_JSON) -> dict[str, Any]:
         n = int(self.headers.get('Content-Length') or 0)
         if not 0 <= n <= limit:
             raise ValueError('bad request body size')
@@ -142,22 +147,22 @@ class Handler(BaseHTTPRequestHandler):
 
 # ---------------------------------------------------------------- genomes
 
-def _summary(g):
+def _summary(g: core.Genome) -> dict[str, Any]:
     return {k: g.meta.get(k) for k in ('id', 'name', 'status', 'sex', 'qc', 'created', 'caller', 'build', 'error')}
 
 
 @route('GET', '/api/genomes')
-def list_genomes(h):
+def list_genomes(h: Handler) -> list[dict[str, Any]]:
     return [_summary(g) for g in core.genomes()]
 
 
 @route('GET', r'/api/genomes/([\w-]+)')
-def get_genome(h, gid):
+def get_genome(h: Handler, gid: str) -> dict[str, Any]:
     return Genome(gid).meta
 
 
 @route('DELETE', r'/api/genomes/([\w-]+)')
-def delete_genome(h, gid):
+def delete_genome(h: Handler, gid: str) -> dict[str, str]:
     """Remove everything derived from this person: their folder, an upload left by an older version, and the family
     and couple comparisons (recomputed for everyone else in the background)."""
     g = Genome(gid)
@@ -177,7 +182,7 @@ def delete_genome(h, gid):
     return {'deleted': gid}
 
 
-def _refamily(gid):
+def _refamily(gid: str) -> None:
     """After a delete: once no import or family run is under way (one started earlier could write the deleted person
     back), drop the comparisons again, recompute them for the others, and redo relatives' results that drew on the
     deleted genome (a parent's transmitted_to, a child's trio checks)."""
@@ -195,27 +200,27 @@ def _refamily(gid):
                 pass
 
 
-def _mentions(x, gid):
+def _mentions(x: Any, gid: str) -> bool:
     if isinstance(x, dict):
         return any(_mentions(v, gid) for v in x.values())
     return any(_mentions(v, gid) for v in x) if isinstance(x, list) else x == gid
 
 
 @route('GET', r'/api/genomes/([\w-]+)/results/(\w+)')
-def get_result(h, gid, key):
+def get_result(h: Handler, gid: str, key: str) -> Any:
     r = Genome(gid).result(key)
     if r is None:
         raise KeyError(f'no {key} result yet for {gid}')
     return r
 
 
-def Genome(gid):
+def Genome(gid: str) -> core.Genome:
     if not is_genome(gid):
         raise KeyError(f'no genome {gid}')
     return core.Genome(gid)
 
 
-def _claim(name):
+def _claim(name: object) -> str:
     """Reserve the id a new genome called `name` gets; refuse while it exists or another import is using it."""
     from .ingest import slug
     if not isinstance(name, str) or not 0 < len(name.strip()) <= 100:
@@ -228,14 +233,14 @@ def _claim(name):
     return gid
 
 
-def _release(gid):
+def _release(gid: str) -> None:
     with _LOCK:
         _ACTIVE.discard(gid)
 
 
-def _background(gid, fn, upload=None):
+def _background(gid: str, fn: Callable[[], core.Genome], upload: Path | None = None) -> None:
     """Import, analyse and redo the family comparisons in a worker thread, one job at a time."""
-    def wrap():
+    def wrap() -> None:
         try:
             with _JOBS:
                 try:
@@ -258,11 +263,11 @@ def _background(gid, fn, upload=None):
 
 
 @route('POST', '/api/import')
-def import_path(h):
+def import_path(h: Handler) -> dict[str, str]:
     """Import from a local folder or file path (read-only), e.g. an external drive."""
     from . import ingest
     b = h.body_json()
-    path, name = b.get('path'), b.get('name')
+    path, name = b.get('path'), b.get('name', '')
     src = Path(path.strip()).expanduser() if isinstance(path, str) and path.strip() else None
     if not src or not src.exists():
         raise ValueError('name and an existing path are required')
@@ -272,7 +277,7 @@ def import_path(h):
 
 
 @route('POST', '/api/upload')
-def upload(h, name='', filename=''):
+def upload(h: Handler, name: str = '', filename: str = '') -> dict[str, str]:
     """Browser upload of a VCF/gVCF: the raw file is the request body, streamed to a private file in data/uploads that
     is deleted as soon as the import has copied (or rejected) it."""
     from . import ingest
@@ -306,7 +311,7 @@ def upload(h, name='', filename=''):
     return {'started': gid}
 
 
-def serve(port=8765, open_browser=True):
+def serve(port: int = 8765, open_browser: bool = True) -> None:
     from . import api  # noqa: F401  (registers feature routes)
     os.umask(0o077)  # files this process creates (uploads, imports, results) are readable by this user only
     srv = ThreadingHTTPServer(('127.0.0.1', port), Handler)

@@ -29,11 +29,14 @@ import math
 import os
 import random
 import re
+import sqlite3
 import statistics
 import zipfile
+from collections.abc import Callable, Collection, Iterable, Sequence, Set
+from typing import Any, Literal, Never, cast
 
 from . import core
-from .server import route
+from .server import Handler, route
 
 MAP = core.RES / 'maps' / 'plink.GRCh38.map.zip'
 # ponytail: one sex-averaged HapMap map scaled to deCODE mean crossover counts per meiosis; male
@@ -48,13 +51,13 @@ SIMULATE = os.environ.get('MENDEL_SIMULATE') == '1'  # forces the simulator on; 
 SIB_IBD = (0.498, 0.036)
 
 
-def simulator():
+def simulator() -> bool:
     """Whether the simulator is on: off unless the user turned it on in the planner or set MENDEL_SIMULATE=1."""
     return SIMULATE or core.settings().get('simulator') is True
 
 
 @functools.cache
-def genetic_map(chrom):
+def genetic_map(chrom: str) -> tuple[list[int], list[float]]:
     """(positions, cM) arrays for one chromosome."""
     name = f'no_chr_in_chrom_field/plink.chr{chrom}.GRCh38.map'
     if not MAP.exists():  # only the optional simulator needs the map
@@ -70,11 +73,11 @@ def genetic_map(chrom):
 
 
 @functools.cache
-def _total_cm():
+def _total_cm() -> float:
     return sum(genetic_map(c)[1][-1] for c in core.AUTOSOMES)
 
 
-def cm_at(chrom, p):
+def cm_at(chrom: str, p: int) -> float:
     pos, cm = genetic_map(chrom)
     i = bisect.bisect_left(pos, p)
     if i == 0:
@@ -85,13 +88,13 @@ def cm_at(chrom, p):
     return y0 + (y1 - y0) * (p - x0) / max(1, x1 - x0)
 
 
-def scale(sex, chrom):
+def scale(sex: str, chrom: str) -> float:
     if chrom == 'X':  # X recombines only in female meiosis; its map is already female-specific
         return 1.0
     return CROSSOVERS[sex] / (_total_cm() / 100)
 
 
-def _poisson(rng, lam):
+def _poisson(rng: random.Random, lam: float) -> int:
     k, p, t = 0, 1.0, math.exp(-lam)
     while True:
         p *= rng.random()
@@ -100,14 +103,15 @@ def _poisson(rng, lam):
         k += 1
 
 
-def meiosis(rng, sex, chrom):
+def meiosis(rng: random.Random, sex: str, chrom: str) -> tuple[int, list[float]]:
     """One parent's crossovers on a chromosome: (the copy, 0 or 1, the gamete starts on; crossover positions in cM)."""
     length = genetic_map(chrom)[1][-1]  # crossovers fall along the map; only their number is sex-scaled
     points = sorted(rng.uniform(0, length) for _ in range(_poisson(rng, length * scale(sex, chrom) / 100)))
     return int(rng.random() < 0.5), points
 
 
-def gamete(rng, sex, chrom, cms, haps, m=None):
+def gamete(rng: random.Random, sex: str, chrom: str, cms: Iterable[float],
+           haps: Iterable[tuple[int | None, int | None]], m: tuple[int, list[float]] | None = None) -> list[int | None]:
     """One parent's transmitted alleles at sites with genetic positions cms (sorted) and haplotypes haps, from meiosis m
     (a new one by default)."""
     start, points = m or meiosis(rng, sex, chrom)
@@ -119,7 +123,7 @@ def gamete(rng, sex, chrom, cms, haps, m=None):
     return out
 
 
-def trio_of(gid):
+def trio_of(gid: str) -> tuple[str, str] | None:
     p = core.DATA / 'family' / 'family.json'
     if p.exists():
         for t in json.loads(p.read_text()).get('trios', []):
@@ -128,7 +132,7 @@ def trio_of(gid):
     return None
 
 
-def phase(g, sites):
+def phase(g: core.Genome, sites: Sequence[core.Site]) -> dict[core.Site, tuple[int, int] | Literal['het'] | None]:
     """{site: (allele on copy 0, allele on copy 1)} for 0/1 alt alleles; plus which sites are truly phased.
 
     With both parents imported, copy 0 is the paternal and copy 1 the maternal chromosome. Without them,
@@ -166,7 +170,7 @@ def phase(g, sites):
     return out
 
 
-def trusted(site, call):
+def trusted(site: core.Site, call: core.Call) -> bool:
     """A genotype good enough to pass on in simulation: PASS with depth >= 8, and not an indel inside a GIAB
     repeat (homopolymer indel errors otherwise propagate to every simulated child)."""
     if call['state'] == 'nocall' or call.get('filter') not in ('PASS', '.') or (call.get('dp') or 0) < 8:
@@ -174,7 +178,8 @@ def trusted(site, call):
     return len(site[2]) == len(site[3]) or 'repeat' not in core.difficult(site[0], site[1], site[1] + len(site[2]) - 1)
 
 
-def simulate(father, mother, sites, n=N_SIM, seed=7, segments=False):
+def simulate(father: core.Genome, mother: core.Genome, sites: Sequence[core.Site], n: int = N_SIM, seed: int = 7,
+             segments: bool = False) -> list[tuple[Any, ...]]:
     """Simulate n children: [(sex, {site: alt dosage or None})]. segments=True draws every chromosome and adds each
     child's meioses (see meiosis()): (sex, dosages, {chrom: (the father's, None for a son's X; the mother's)})."""
     rng = random.Random(seed)
@@ -215,7 +220,7 @@ def simulate(father, mother, sites, n=N_SIM, seed=7, segments=False):
     return kids
 
 
-def _resolve(rng, h):
+def _resolve(rng: random.Random, h: tuple[int, int] | Literal['het'] | None) -> tuple[int | None, int | None]:
     if h is None:
         return (None, None)
     if h == 'het':
@@ -223,7 +228,7 @@ def _resolve(rng, h):
     return h
 
 
-def examples(father, mother, n=N_EXAMPLES, seed=1):
+def examples(father: core.Genome, mother: core.Genome, n: int = N_EXAMPLES, seed: int = 1) -> list[dict[str, Any]]:
     """n simulated example children (only served while simulator() is on): each one's sex, its trait values
     (traits.predict) and, per chromosome, the stretches it received from each of the father's and the mother's two
     copies [[start bp, end bp, copy 0 or 1]] (father None: a son's Y). Examples, not predictions."""
@@ -236,7 +241,7 @@ def examples(father, mother, n=N_EXAMPLES, seed=1):
     return out
 
 
-def _stretches(chrom, m):
+def _stretches(chrom: str, m: tuple[int, list[float]]) -> list[list[int]]:
     """A meiosis as the stretches of the chromosome it passed on: [[start bp, end bp, which copy]]."""
     pos, cm = genetic_map(chrom)
     start, points = m
@@ -246,7 +251,7 @@ def _stretches(chrom, m):
 
 # ------------------------------------------------------------------ exact single-gene risks
 
-def conditions(father, mother, kinship=None):
+def conditions(father: core.Genome, mother: core.Genome, kinship: float | None = None) -> list[dict[str, Any]]:
     """Exact per-pregnancy risks from both partners' carrier (recessive/X-linked) and health (dominant) results."""
     res = {g.id: (g.result('carrier') or {}, g.result('health') or {}) for g in (father, mother)}
     info, genes = {}, {}
@@ -270,18 +275,18 @@ def conditions(father, mother, kinship=None):
         condition = gi.get('condition') or first.get('condition') or (first['variants'][0].get('condition') if first['variants'] else None)
         # chance each parent passes on a pathogenic copy: 1 with two copies on opposite chromosomes (or hemizygous),
         # 0.5 with one; two variants of unknown phase sit in between (0.5 if on the same copy, 1 if on opposite copies)
-        reason = {gid: next((x.get('reason') for x in (res[gid][0].get('possibly_affected') or []) if x.get('gene') == gene), None)
-                  for gid in who}
+        reason: dict[str, Any] = {gid: next((x.get('reason') for x in (res[gid][0].get('possibly_affected') or []) if x.get('gene') == gene), None)
+                                  for gid in who}
         tp = {gid: 1.0 if d.get('two') or (reason[gid] and 'phase unknown' not in reason[gid]) else
               0.75 if reason[gid] else 0.5 for gid, d in who.items()}
         always = {gid: tp[gid] == 1.0 for gid in who}
         unsure = any(v.get('tier') == 'possible' or v.get('status') == 'possible_carrier' for d in who.values() for v in d['variants']) \
             or any(d.get('tier') == 'possible' for d in who.values())
         shaky = any(v.get('confidence') == 'low' for d in who.values() for v in d['variants'])
-        row = {'gene': gene, 'condition': condition, 'inheritance': inh or None, 'carriers': sorted(who),
-               'confidence': 'low-confidence call in a hard-to-read (pseudogene or repeat) region; confirm with a clinical test'
-               if shaky else 'includes a 1-star ClinVar classification; needs professional review' if unsure
-               else 'ClinVar pathogenic/likely pathogenic with 2+ review stars'}
+        row: dict[str, Any] = {'gene': gene, 'condition': condition, 'inheritance': inh or None, 'carriers': sorted(who),
+                               'confidence': 'low-confidence call in a hard-to-read (pseudogene or repeat) region; confirm with a clinical test'
+                               if shaky else 'includes a 1-star ClinVar classification; needs professional review' if unsure
+                               else 'ClinVar pathogenic/likely pathogenic with 2+ review stars'}
         if any(d.get('dominant') for d in who.values()):
             gid = next(k for k, d in who.items() if d.get('dominant'))
             p = tp[gid]
@@ -350,15 +355,15 @@ def conditions(father, mother, kinship=None):
 
 # ------------------------------------------------------------------ polygenic + traits via simulation
 
-def _frac(p):
+def _frac(p: float) -> str:
     return {1.0: '1 in 1 (certain)', 0.5: '1 in 2 (50%)', 0.25: '1 in 4 (25%)'}.get(p, f'{p:.0%}')
 
 
-def _ploidy(sex):
+def _ploidy(sex: str | None) -> Callable[[str, int], int]:
     return lambda c, p: 1 if c in ('X', 'Y') and sex == 'male' and not core.in_par(c, p) else 2
 
 
-def _traits(kids_fn):
+def _traits(kids_fn: Callable[[list[core.Site]], list[tuple[Any, ...]]]) -> list[dict[str, Any]]:
     try:
         from . import traits
     except ImportError:
@@ -376,14 +381,14 @@ def _traits(kids_fn):
     return list(tally.values())
 
 
-def validate(father, mother, n=500):
+def validate(father: core.Genome, mother: core.Genome, n: int = 500) -> dict[str, Any] | None:
     """For a couple with real children in Mendel: do the real children look like plausible simulated ones?"""
     fam_p = core.DATA / 'family' / 'family.json'
     fam = json.loads(fam_p.read_text()) if fam_p.exists() else {}
     kids = [t['child'] for t in fam.get('trios', []) if t['father'] == father.id and t['mother'] == mother.id]
     if not kids:
         return None
-    out = {'children': kids}
+    out: dict[str, Any] = {'children': kids}
     # crossover model: simulated sibling sharing vs the observed inheritance map
     rng = random.Random(11)
     sim = {'paternal': [], 'maternal': []}
@@ -435,18 +440,18 @@ def validate(father, mother, n=500):
 
 # ------------------------------------------------------------------ exact (default) traits and scores
 
-def _phi(x):
+def _phi(x: float) -> float:
     return 0.5 * (1 + math.erf(x / math.sqrt(2)))
 
 
-def _gametes(h):
+def _gametes(h: Sequence[tuple[int, int] | Literal['het'] | None]) -> list[tuple[tuple[int, ...], float]] | None:
     """[(alleles at the sites, probability)] one parent can transmit; h = per site (a0, a1) | 'het' | None."""
     if any(x is None for x in h):
         return None
     open_ = [i for i, x in enumerate(h) if x == 'het']
     out = {}
     for flips in itertools.product((0, 1), repeat=len(open_)):  # unknown phase: every pairing equally likely
-        pairs = list(h)
+        pairs: list[Any] = list(h)  # every 'het' becomes a pair just below
         for i, f in zip(open_, flips):
             pairs[i] = (f, 1 - f)
         for copy in (0, 1):
@@ -455,14 +460,15 @@ def _gametes(h):
     return list(out.items())
 
 
-def _child_dosages(sites, gf, gm, sex):
+def _child_dosages(sites: Iterable[tuple[Any, ...]], gf: Iterable[int], gm: Iterable[int],
+                   sex: str) -> dict[tuple[Any, ...], int]:
     """Child ALT dosages at sites from one paternal and one maternal gamete (sons get no paternal X, except in the
     pseudo-autosomal regions, which the father's Y carries too)."""
     return {s: (a if s[0] != 'X' or sex == 'female' or core.in_par(s[0], s[1]) else 0) + b
             for s, a, b in zip(sites, gf, gm)}
 
 
-def _traits_exact(father, mother):
+def _traits_exact(father: core.Genome, mother: core.Genome) -> list[dict[str, Any]]:
     try:
         from . import traits
     except ImportError:
@@ -500,13 +506,15 @@ def _traits_exact(father, mother):
     return out
 
 
-def _score_moments(table, calls_f, calls_m):
+def _score_moments(table: Iterable[tuple[core.Site, bool, float]], calls_f: dict[core.Site, core.Call],
+                   calls_m: dict[core.Site, core.Call]) -> tuple[list[core.Site], float, float]:
     """Exact mean/variance of a child's raw score over sites both parents have trusted autosomal calls at."""
     used, mean, var = [], 0.0, 0.0
     for s, eff_alt, w in table:
         a, b = calls_f[s], calls_m[s]
         if s[0] not in core.AUTOSOMES or not (trusted(s, a) and trusted(s, b)):
             continue
+        assert a['dosage'] is not None and b['dosage'] is not None  # a trusted call is never a no-call
         tf = (a['dosage'] if eff_alt else 2 - a['dosage']) / 2
         tm = (b['dosage'] if eff_alt else 2 - b['dosage']) / 2
         mean += w * (tf + tm)
@@ -515,7 +523,7 @@ def _score_moments(table, calls_f, calls_m):
     return used, mean, var
 
 
-def _scores_exact(father, mother):
+def _scores_exact(father: core.Genome, mother: core.Genome) -> list[dict[str, Any]]:
     """The standard list: the curated disease scores (Alzheimer disease stays behind its own opt-in; other traits are
     added by the viewer, see tendency())."""
     if not _scored(father, mother):
@@ -525,12 +533,12 @@ def _scores_exact(father, mother):
             for r in [_curated(father, mother, sc)] if r]
 
 
-def _scored(father, mother):
+def _scored(father: core.Genome, mother: core.Genome) -> bool:
     """Both partners have polygenic scores: their files have the reference blocks a score needs (see prs.run)."""
     return all((g.result('prs') or {}).get('scores') for g in (father, mother))
 
 
-def _spread(zm, zs):
+def _spread(zm: float, zs: float) -> dict[str, Any]:
     """Where the couple's possible children fall, as z against the reference (0 = average, 1 = one SD above)."""
     q = lambda z: round(zm + z * zs, 2)  # noqa: E731
     return {'mean': round(zm, 3), 'sd': round(zs, 3),
@@ -538,7 +546,7 @@ def _spread(zm, zs):
             'p_top10': round(1 - _phi((1.2816 - zm) / zs), 3) if zs else float(zm > 1.2816)}
 
 
-def _curated(father, mother, sc):
+def _curated(father: core.Genome, mother: core.Genome, sc: dict[str, Any]) -> dict[str, Any] | None:
     """One curated PGS Catalog score's spread among the couple's possible children, against the same gnomAD reference
     as the partners' own scores; None when no site was called in both."""
     from . import prs
@@ -567,7 +575,7 @@ def _curated(father, mother, sc):
     return out
 
 
-def _child_risk(sc, zm, zs):
+def _child_risk(sc: dict[str, Any], zm: float, zs: float) -> dict[str, Any]:
     """Absolute risk among the couple's possible children: the average over them and at their 5th and 95th percentiles,
     from the score's published odds ratio per SD and baseline risk (as on the person's own page), with the logistic
     model so the page can show the risk anywhere in the range."""
@@ -601,7 +609,7 @@ SUGGESTED = ('MONDO:0005277', 'MONDO:0004979', 'HP:0000545', 'MONDO:0011438', 'E
 # myopia, acne, body mass index: common, well-studied and not behind an extra opt-in
 
 
-def tendency(father, mother, tid, gates=frozenset()):
+def tendency(father: core.Genome, mother: core.Genome, tid: str, gates: Set[str] = frozenset()) -> dict[str, Any]:
     """One trait's spread among the couple's possible children: a curated score (id PGS…) or a GWAS Catalog trait or
     condition id. gates: the extra sections unlocked for this couple ('health', 'apoe'); a trait that needs one that is
     not returns {id, trait, locked}. ValueError when it cannot be worked out (or is not offered)."""
@@ -619,11 +627,11 @@ def tendency(father, mother, tid, gates=frozenset()):
     return _gwas_tendency(father, mother, tid, gates)  # ai.ToolError for an unknown id
 
 
-def _no_sites(label):
+def _no_sites(label: str) -> Never:
     raise ValueError(f'Too few of the {label} variants could be read confidently in both genomes.')
 
 
-def _best_study(db, traits):
+def _best_study(db: sqlite3.Connection, traits: Collection[str]) -> sqlite3.Row | None:
     """The GWAS study of these trait ids with the most autosomal associations a score can use (a single-base risk allele,
     its reported frequency and an effect size): one study's effects share one scale and one population."""
     from . import explorer
@@ -634,12 +642,13 @@ def _best_study(db, traits):
         GROUP BY a.study ORDER BY n DESC, s.year DESC LIMIT 1''').fetchone()
 
 
-def _counted(x):
+def _counted(x: dict[str, Any]) -> bool:
     """A risk-allele count good enough to pass on: from a PASS (or unfiltered) call or reference block, depth >= 8."""
     return x['risk_count'] is not None and x.get('filter') in ('PASS', '.', None) and (x.get('dp') is None or x['dp'] >= 8)
 
 
-def gwas_sites(db, tid, gates):
+def gwas_sites(db: sqlite3.Connection, tid: str,
+               gates: Set[str]) -> tuple[str, str | None, sqlite3.Row | None, list[dict[str, Any]], bool]:
     """(label, lock, study, sites, beta) of the score Mendel builds for a GWAS trait or condition id: the study of the
     trait with the most usable associations, each independent lead variant {chrom, pos, rsid, ref, risk_allele, raf, w,
     gene} weighted by its log odds ratio or beta (beta: the study's per-allele betas, in its trait's units). lock: the
@@ -651,7 +660,7 @@ def gwas_sites(db, tid, gates):
         raise ValueError(EXCLUDED_NOTE)
     if lock:
         return label, lock, None, [], False
-    st = traits and _best_study(db, traits)
+    st = cast(sqlite3.Row | None, traits and _best_study(db, traits))  # no trait ids: [], falsy like None
     if not st or st['n'] < 3:
         raise ValueError(f'No GWAS study of {label} in Mendel reports the effect sizes and allele frequencies a '
                          'polygenic tendency needs.')
@@ -684,7 +693,7 @@ def gwas_sites(db, tid, gates):
     return label, None, st, ai._open_sites(db, items, [gates]), beta
 
 
-def _gwas_tendency(father, mother, tid, gates):
+def _gwas_tendency(father: core.Genome, mother: core.Genome, tid: str, gates: Set[str]) -> dict[str, Any]:
     """A tendency built from the GWAS study of the trait with the most usable associations (gwas_sites), the reference
     from the risk-allele frequencies the study reported (Hardy-Weinberg), the same exact transmission maths as the
     curated scores."""
@@ -693,6 +702,7 @@ def _gwas_tendency(father, mother, tid, gates):
     label, lock, st, items, beta = gwas_sites(db, tid, gates)
     if lock:
         return {'id': tid, 'trait': label, 'locked': lock}
+    assert st  # gwas_sites gives the study whenever nothing is locked
     calls = []
     for g in (father, mother):
         mine = [dict(i) for i in items]
@@ -739,7 +749,7 @@ def _gwas_tendency(father, mother, tid, gates):
             **_spread((mean - rm) / sd, math.sqrt(var) / sd)}
 
 
-def traits_search(q):
+def traits_search(q: str) -> dict[str, Any]:
     """Traits a polygenic tendency can be shown for: matching curated scores, then GWAS Catalog traits and conditions
     (by name, or linked to a gene's variants) with a usable study. Each hit says which extra opt-in it needs."""
     from . import ai, explorer, kb, prs
@@ -772,21 +782,21 @@ def traits_search(q):
         if EXCLUDED_RX.search(label):
             dropped = True
             continue
-        st = traits and _best_study(db, traits)
+        st = cast(sqlite3.Row | None, traits and _best_study(db, traits))  # no trait ids: [], falsy like None
         if st and st['n'] >= 3:
             out.append({'id': tid, 'label': label, 'kind': 'gwas', 'needs': need,
                         'note': '; '.join(filter(None, [why, f"{st['n']:,} associations from {st['author']} et al. {st['year']}"]))})
     return {'results': out, 'note': EXCLUDED_NOTE if dropped else None}
 
 
-def validate_exact(father, mother):
+def validate_exact(father: core.Genome, mother: core.Genome) -> dict[str, Any] | None:
     """Check the model against the couple's real children without simulating anyone."""
     fam_p = core.DATA / 'family' / 'family.json'
     fam = json.loads(fam_p.read_text()) if fam_p.exists() else {}
     kids = [t['child'] for t in fam.get('trios', []) if t['father'] == father.id and t['mother'] == mother.id]
     if not kids:
         return None
-    out = {'children': kids, 'method': 'exact'}
+    out: dict[str, Any] = {'children': kids, 'method': 'exact'}
     obs = next((s for s in fam.get('siblings', []) if {s['a'], s['b']} <= set(kids)), None)
     if obs:
         shared = (obs['paternal']['shared_fraction'] + obs['maternal']['shared_fraction']) / 2
@@ -807,7 +817,8 @@ def validate_exact(father, mother):
                 ck = core.Genome(k).genotypes(sites, min_dp=8)
                 trio = [(s, e, w) for s, e, w in table if trusted(s, ck[s])]
                 used, m, v = _score_moments(trio, cf, cm)
-                actual = sum(w * (ck[s]['dosage'] if e else 2 - ck[s]['dosage']) for s, e, w in trio if s in set(used))
+                actual = sum(w * (cast(int, ck[s]['dosage']) if e else 2 - cast(int, ck[s]['dosage']))  # trio: trusted calls
+                             for s, e, w in trio if s in set(used))
                 if v > 0:
                     out['scores'].append({'id': sc['id'], 'trait': sc.get('trait'), 'child': k, 'sites': len(used),
                                           'percentile_among_possible_siblings': round(_phi((actual - m) / math.sqrt(v)), 3)})
@@ -816,7 +827,7 @@ def validate_exact(father, mother):
     return out
 
 
-def partners(a_id, b_id):
+def partners(a_id: str, b_id: str) -> tuple[core.Genome, core.Genome, float | None]:
     """(father, mother, kinship or None) for two genomes the planner can compare, else ValueError."""
     a, b = core.Genome(a_id), core.Genome(b_id)
     if a.id == b.id:
@@ -834,7 +845,7 @@ def partners(a_id, b_id):
     return (a, b, kin) if a.sex == 'male' else (b, a, kin)
 
 
-def run(a_id, b_id):
+def run(a_id: str, b_id: str) -> dict[str, Any]:
     """The planner's report: exact in every case (the simulator only adds examples(), never these numbers)."""
     father, mother, kin = partners(a_id, b_id)
     hf, hm = father.result('haplogroups') or {}, mother.result('haplogroups') or {}
@@ -865,7 +876,8 @@ def run(a_id, b_id):
     return out
 
 
-def _cached(a, b, name, compute, refresh=False):
+def _cached(a: str, b: str, name: str, compute: Callable[[], dict[str, Any]],
+            refresh: str | bool | None = False) -> dict[str, Any]:
     """A couple's result from data/couples (deleted with either person), recomputed when either genome's results or
     the family analysis changed."""
     p = CACHE / f"{'__'.join(sorted((a, b)))}{name}.json"
@@ -883,12 +895,12 @@ def _cached(a, b, name, compute, refresh=False):
 
 
 @route('GET', '/api/couple')
-def couple_api(h, a, b, refresh=None):
+def couple_api(h: Handler | None, a: str, b: str, refresh: str | None = None) -> dict[str, Any]:
     return _cached(a, b, '.v2', lambda: run(a, b), refresh)
 
 
 @route('GET', '/api/couple/tendency')
-def tendency_api(h, a, b, trait, unlocked=''):
+def tendency_api(h: Handler, a: str, b: str, trait: str, unlocked: str = '') -> dict[str, Any]:
     """One polygenic tendency for the couple; unlocked: the extra sections the viewer unlocked for this couple."""
     if not re.fullmatch(r'PGS\d{6}|[A-Za-z]+[:_][\w.-]+', trait):
         raise ValueError('bad trait id')
@@ -896,7 +908,7 @@ def tendency_api(h, a, b, trait, unlocked=''):
     father, mother, _ = partners(a, b)
     name = f".t.{trait.replace(':', '_')}.{'-'.join(sorted(gates)) or 'none'}"
 
-    def compute():
+    def compute() -> dict[str, Any]:
         from . import ai
         try:
             return tendency(father, mother, trait, gates)
@@ -906,18 +918,18 @@ def tendency_api(h, a, b, trait, unlocked=''):
 
 
 @route('GET', '/api/couple/traits')
-def traits_api(h, q=''):
+def traits_api(h: Handler, q: str = '') -> dict[str, Any]:
     return traits_search(q)
 
 
 @route('GET', '/api/couple/simulator')
-def simulator_api(h):
+def simulator_api(h: Handler | None) -> dict[str, bool]:
     """forced: on because of MENDEL_SIMULATE=1, so the setting cannot turn it off."""
     return {'on': simulator(), 'forced': SIMULATE}
 
 
 @route('POST', '/api/couple/simulator')
-def simulator_set(h):
+def simulator_set(h: Handler) -> dict[str, bool]:
     """{on: bool}; the planner shows the patent notice and asks for confirmation before it turns it on."""
     on = h.body_json().get('on')
     if not isinstance(on, bool):
@@ -927,7 +939,7 @@ def simulator_set(h):
 
 
 @route('GET', '/api/couple/examples')
-def examples_api(h, a, b, seed='1'):
+def examples_api(h: Handler | None, a: str, b: str, seed: str = '1') -> dict[str, Any]:
     """Simulated example children (examples()); none while the simulator is off."""
     if not simulator():
         raise KeyError('the child simulator is off')

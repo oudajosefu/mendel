@@ -31,6 +31,7 @@ import math
 import os
 import re
 import secrets
+import sqlite3
 import statistics
 import threading
 import time
@@ -38,9 +39,12 @@ import traceback
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+from collections.abc import Callable, Collection, Iterable, Sequence
+from types import EllipsisType, ModuleType
+from typing import Any, cast
 
 from . import core, kb
-from .server import is_genome, route
+from .server import Handler, is_genome, route
 
 AI_DIR = core.DATA / 'ai'
 SETTINGS = AI_DIR / 'settings.json'
@@ -148,7 +152,7 @@ UA = 'Mendel (open-source genome app)'
 # (Claude only); chars: size cap of one tool result; traits: polygenic tendencies the model may add to the couple
 # planner; cap: estimated $ after which the model must answer (priced providers only); effort / max_tokens: the
 # provider's own knobs where it has them.
-DEPTHS = {
+DEPTHS: dict[str, dict[str, Any]] = {
     'quick': dict(label='Quick', note='A short answer from the most relevant results (about a minute)',
                   brief='Quick: answer briefly (at most about 180 words) from the most relevant results, with a few tool '
                         'calls and at most one or two literature searches.',
@@ -257,21 +261,21 @@ class ToolError(Exception):
     """A tool call the model can correct (bad id, unknown gene, nothing found, withheld): returned to it as an error."""
 
 
-def _withheld(gate, who=''):
+def _withheld(gate: str, who: str = '') -> ToolError:
     return ToolError(f"Withheld: {who + ' — ' if who else ''}the viewer has not unlocked {UNLOCK[gate]} in Mendel. "
                      'Do not try to get this another way; tell the user they can unlock it in Mendel if it matters.')
 
 
 # ---------------------------------------------------------------- settings
 
-def settings():
+def settings() -> dict[str, Any]:
     try:
         return json.loads(SETTINGS.read_text())
     except (OSError, ValueError):
         return {}
 
 
-def save_settings(cfg):
+def save_settings(cfg: dict[str, Any]) -> None:
     AI_DIR.mkdir(parents=True, exist_ok=True)
     os.chmod(AI_DIR, 0o700)
     tmp = SETTINGS.with_suffix('.tmp')
@@ -281,13 +285,13 @@ def save_settings(cfg):
     tmp.replace(SETTINGS)
 
 
-def get_provider(pid):
+def get_provider(pid: str | None) -> ModuleType:
     if pid not in PROVIDERS:
         raise ValueError(f'unknown AI provider {pid!r}')
     return importlib.import_module(f'.{PROVIDERS[pid]}', __package__)
 
 
-def hint(key):
+def hint(key: str | None) -> str | None:
     return f'…{key[-4:]}' if key else None
 
 
@@ -297,7 +301,7 @@ class Scope:
     """Who and what the model may see: the people the viewer included (each with their AI consent) and the sections
     the viewer has unlocked for each of them, plus the shared family and couple decisions."""
 
-    def __init__(self, body):
+    def __init__(self, body: dict[str, Any]) -> None:
         people = body.get('people')
         if not isinstance(people, dict) or not people or len(people) > 12:
             raise ValueError('choose the people the AI may use for this question')
@@ -318,21 +322,22 @@ class Scope:
         self.genomes = {pid: core.Genome(pid) for pid in self.people}
         self.planner, self.added = None, []  # (father, mother) ids when asked from the couple planner; traits added
 
-    def person(self, pid):
+    def person(self, pid: str) -> tuple[core.Genome, set[str]]:
         if pid not in self.people:
             raise ToolError(f'{pid!r} is not part of this question; use one of the ids in <people>: '
                             + ', '.join(self.people))
         return self.genomes[pid], self.people[pid]
 
-    def name(self, pid):
+    def name(self, pid: str) -> str:
         g = self.genomes.get(pid)
         return g.name if g else str(pid)
 
 
 class Job:
     """One question: validated request, scope, budgets, usage, and the prompt the provider sends."""
+    paused_at: float  # set by _pause()
 
-    def __init__(self, body, emit):
+    def __init__(self, body: dict[str, Any], emit: Callable[[dict[str, Any]], None]) -> None:
         q = body.get('question')
         if not isinstance(q, str) or not 0 < len(q.strip()) <= 4000:
             raise ValueError('ask a question of 1-4000 characters')
@@ -386,23 +391,23 @@ class Job:
         self.saved = None  # the provider's loop state (transcript, phase, turn, a tool batch in progress), for resume()
         self.gone = self.finished = False
 
-    def check(self):
+    def check(self) -> None:
         """Called between steps: the viewer has gone, so stop here, where the question can go on later."""
         if self.gone:
             raise Interrupted
 
-    def phases(self):
+    def phases(self) -> tuple[str, ...]:
         return ('answer', 'review') if self.depth['review'] else ('answer',)
 
-    def history_turns(self):
+    def history_turns(self) -> list[tuple[str, str]]:
         """Earlier questions and answers of this conversation, as plain text (no tool results are kept)."""
         return [(h['q'], h['a']) for h in self.history]
 
-    def prompt(self):
+    def prompt(self) -> str:
         return (context(self.scope, self.depth) + (_planner_brief(self) if self.scope.planner else '')
                 + (EXPLORE if self.mode == 'exploratory' else '') + f'\n\n<question>\n{self.question}\n</question>')
 
-    def add_usage(self, u):
+    def add_usage(self, u: dict[str, Any]) -> None:
         for k, v in u.items():
             self.usage[k] = self.usage.get(k, 0) + (v or 0)
         self.usage['requests'] += 1
@@ -410,17 +415,17 @@ class Job:
                    'cost': round(self.usage['cost'], 4), 'tokens': self.usage['input'] + self.usage['cache_read'] +
                    self.usage['cache_write'] + self.usage['output']})
 
-    def over_budget(self):
+    def over_budget(self) -> bool:
         return self.priced and self.usage['cost'] >= self.depth['cap']
 
-    def done(self, **extra):
+    def done(self, **extra: Any) -> dict[str, Any]:
         self.finished = True
         return {'type': 'done', 'usage': {k: round(v, 4) if isinstance(v, float) else v for k, v in self.usage.items()},
                 'priced': self.priced, 'seconds': round(self.elapsed + time.time() - self.started), 'tools': self.toolbox.used,
                 'provider': self.provider_id, 'depth': next(k for k, v in DEPTHS.items() if v is self.depth), **extra}
 
 
-def context(scope, depth):
+def context(scope: Scope, depth: dict[str, Any]) -> str:
     """The per-question context that heads the user's message: people, unlocked sections, relationships, budget."""
     out = ['<people>']
     for pid, gates in scope.people.items():
@@ -443,7 +448,7 @@ def context(scope, depth):
     return '\n'.join(out)
 
 
-def _relationships(scope):
+def _relationships(scope: Scope) -> list[str]:
     try:
         fam = json.loads((core.DATA / 'family' / 'family.json').read_text())
     except (OSError, ValueError):
@@ -462,10 +467,10 @@ def _relationships(scope):
 class Toolbox:
     """Runs the model's tool calls: validates arguments, keeps the budget, reports progress, caps result size."""
 
-    def __init__(self, job):
+    def __init__(self, job: Job) -> None:
         self.job, self.used = job, 0
 
-    def call(self, name, args):
+    def call(self, name: str, args: Any) -> tuple[str, bool]:
         """-> (text for the model, is_error)."""
         spec = next((t for t in self.job.tools if t['name'] == name), None)  # only what this question offers
         if spec is None:
@@ -503,10 +508,12 @@ class Toolbox:
             self.job.emit({'type': 'loci', 'items': places})
         figs = out.pop('_figures', None) if isinstance(out, dict) else None  # charts: drawn on the page, not sent
         for f in figs or ():
+            assert isinstance(out, dict)  # only a dict result has figures
             self.job.figures += 1
             self.job.emit({'type': 'figure', 'n': self.job.figures, 'figure': f})
             out.setdefault('figures_shown', []).append(f"Figure {self.job.figures}: {f['title']}")
         if figs:
+            assert isinstance(out, dict)
             out['figure_note'] = ('Shown to the user. Place a figure in the answer with {{figure N}} on its own line; '
                                   'figures you do not place are shown after the answer.')
         text = out if isinstance(out, str) else fit(out, d['chars'])
@@ -515,7 +522,7 @@ class Toolbox:
                                         if isinstance(out, dict) else text)
         papers = [] if err or not isinstance(out, dict) else out.get('papers') or ([out] if out.get('url') else [])
         self.job.emit({'type': 'tool_done', 'name': name, 'error': err, 'seconds': round(time.time() - t0, 1),
-                       'summary': (out if err else _brief(out))[:220],  # the papers a literature tool returned
+                       'summary': (cast(str, out) if err else _brief(out))[:220],  # the papers a literature tool returned
                        **({'papers': [{'title': p.get('title'), 'url': p.get('url'), 'read': name == 'read_article'}
                                       for p in papers[:20]]} if papers else {})})
         left = d['tools'] - self.used
@@ -526,7 +533,7 @@ MAX_LOCI = 300  # places one tool result may name on the page
 GRCH38 = re.compile(r'(\d{1,2}|X|Y|MT):(\d+)(?::[ACGT]+:[ACGT]+)?')
 
 
-def loci(out):
+def loci(out: dict[str, Any]) -> list[dict[str, Any]]:
     """Where the genes and variants named in a tool result sit: [{label, kind: 'gene' | 'variant', chrom, start, end,
     band, gene}], for the page to link an answer to its chromosome view. A variant is listed under its rsID (else its
     position) and under its protein change; a gene by its symbol, placed with the knowledge base. Only what the result
@@ -534,7 +541,7 @@ def loci(out):
     from . import chromosomes
     sites, genes = {}, {}
 
-    def site(c, p, v):
+    def site(c: str, p: int, v: dict[str, Any]) -> None:
         if c in core.CHROMS and len(sites) < MAX_LOCI:
             end = p + len(v.get('ref') or 'N') - 1 if isinstance(v.get('ref'), str) else p
             gene = v.get('gene') if isinstance(v.get('gene'), str) else None
@@ -545,7 +552,7 @@ def loci(out):
                 sites.setdefault(name, {'label': name, 'kind': 'variant', 'chrom': c, 'start': p, 'end': end,
                                         'band': chromosomes.band(c, p), 'gene': gene})
 
-    def walk(x):
+    def walk(x: Any) -> None:
         if isinstance(x, list):
             for v in x:
                 walk(v)
@@ -577,7 +584,7 @@ def loci(out):
     return found + list(sites.values())
 
 
-def _no_paths(text):
+def _no_paths(text: str) -> str:
     """An error message without file paths (they name the user and the folder layout)."""
     return re.sub(r'(?:/[^\s/:\'"]+)+/', '…/', text)
 
@@ -587,14 +594,15 @@ IS = {'string': lambda x: isinstance(x, str), 'integer': lambda x: isinstance(x,
       'boolean': lambda x: isinstance(x, bool), 'object': lambda x: isinstance(x, dict)}
 
 
-def _bad_args(spec, args):
+def _bad_args(spec: dict[str, Any], args: Any) -> str | None:
     """Why these arguments do not fit the tool's schema, or None."""
     if not isinstance(args, dict):
         return 'the arguments must be a JSON object'
     props, req = spec['parameters']['properties'], spec['parameters'].get('required', [])
     extra, missing = sorted(set(args) - set(props)), [k for k in req if k not in args]
     if extra or missing:
-        return '; '.join(filter(None, [extra and f'unknown argument(s) {extra}', missing and f'missing {missing}']))
+        return '; '.join(filter(None, [f'unknown argument(s) {extra}' if extra else None,
+                                       f'missing {missing}' if missing else None]))
     for k, v in args.items():
         p = props[k]
         if p['type'] == 'string':
@@ -609,7 +617,7 @@ def _bad_args(spec, args):
     return None
 
 
-def fit(obj, limit):
+def fit(obj: Any, limit: int) -> str:
     """Compact JSON for the model, shrinking lists and long strings until it fits `limit` characters; past that, the
     largest top-level fields are left out (still valid JSON). Whatever was shortened is named, with a note to ask more
     narrowly."""
@@ -636,7 +644,7 @@ def fit(obj, limit):
     return text if len(text) <= limit else text[:limit] + '…(truncated)'
 
 
-def _slim(x, n, s, cut, key='', protect=True):
+def _slim(x: Any, n: int | None, s: int | None, cut: set[str], key: str = '', protect: bool = True) -> Any:
     """x with lists cut to n entries and strings to s characters (None: as they are), noting the keys shortened in
     `cut`. Caveats and notes (PROTECT) stay whole up to 4 s (unless not `protect`, which still spares a summary) and
     are cut at a sentence; the note on what is locked is never cut."""
@@ -660,7 +668,7 @@ def _slim(x, n, s, cut, key='', protect=True):
     return x
 
 
-def _brief(out):
+def _brief(out: dict[str, Any] | str) -> str:
     """One line for the progress list: what the tool found."""
     if not isinstance(out, dict):
         return 'done'
@@ -687,7 +695,7 @@ TEST_NAMES = {'binomial': 'Ran an exact binomial test', 'poisson': 'Ran an exact
               'adjust_p': 'Corrected for multiple tests'}
 
 
-def _label(name, a, s):
+def _label(name: str, a: dict[str, Any], s: Scope) -> str:
     who = s.name(a.get('person', ''))
     pair = f"{s.name(a.get('partner_a', ''))} and {s.name(a.get('partner_b', ''))}"
     q = lambda k: f'“{str(a.get(k, ""))[:80]}”'  # noqa: E731
@@ -712,7 +720,7 @@ def _label(name, a, s):
     }.get(name, lambda: name)()
 
 
-def _apoe(x):
+def _apoe(x: dict[str, Any]) -> bool:
     """True for a dict about the APOE locus or Alzheimer disease / dementia (its own opt-in, as in the UI)."""
     c, p = str(x.get('chrom', '')).removeprefix('chr'), x.get('pos') or x.get('start')
     if c == '19' and isinstance(p, int) and 44_800_000 < p < 45_000_000:
@@ -723,12 +731,12 @@ def _apoe(x):
                for k in ('trait', 'name', 'label', 'condition', 'efo_label', 'conditions'))
 
 
-def _hidden(v, gates, health):
+def _hidden(v: Any, gates: Collection[str], health: bool) -> bool:
     return isinstance(v, dict) and ((health and v.get('sensitive') is True and 'health' not in gates) or
                                     ('apoe' not in gates and _apoe(v)))
 
 
-def redact(x, gates, health=True, top=True):
+def redact(x: Any, gates: Collection[str], health: bool = True, top: bool = True) -> Any:
     """Person-specific output minus what the viewer has not unlocked: items flagged sensitive (hereditary cancer,
     neurodegenerative) without 'health' (when `health`: prs/roh flag every item and have their own gate), and
     anything about APOE or Alzheimer disease without 'apoe'."""
@@ -740,13 +748,13 @@ def redact(x, gates, health=True, top=True):
     return x
 
 
-def _lock_note(gates):
+def _lock_note(gates: Collection[str]) -> dict[str, str]:
     """A note that depends only on what is locked, never on what was found."""
     locked = [UNLOCK[k] for k in ('health', 'apoe') if k not in gates]
     return {'locked': LOCKED_NOTE.format('; '.join(locked))} if locked else {}
 
 
-def _relatives(x, s):
+def _relatives(x: Any, s: Scope) -> Any:
     """Parental origin, phasing with the parents and transmission to children only with the family consent, naming
     only people in the question."""
     if isinstance(x, str):
@@ -774,7 +782,7 @@ def _relatives(x, s):
 
 
 @functools.cache
-def _sensitive_traits():
+def _sensitive_traits() -> dict[str, frozenset[str]]:
     """{GWAS trait id: the unlocks it needs ('health', 'apoe')}: traits about hereditary cancer, neurodegeneration or
     Alzheimer disease, from their own labels and from the conditions the explorer marks sensitive that map to them."""
     db, out = kb.connect(), collections.defaultdict(frozenset)
@@ -788,14 +796,15 @@ def _sensitive_traits():
     return {t: need for t, need in out.items() if need}
 
 
-def _trait_lock(ids, gates_list):
+def _trait_lock(ids: Iterable[str], gates_list: Sequence[Collection[str]]) -> str | None:
     """The consent still missing to show anything about these GWAS trait ids, or None."""
     st = _sensitive_traits()
     locks = set().union(*(st[t] for t in ids if t in st))
     return next((k for k in ('apoe', 'health') if k in locks and any(k not in g for g in gates_list)), None)
 
 
-def _open_sites(db, items, gates_list):
+def _open_sites(db: sqlite3.Connection, items: list[dict[str, Any]],
+                gates_list: Sequence[Collection[str]]) -> list[dict[str, Any]]:
     """GWAS items at sites everyone in gates_list may see, each with its gene: not in a sensitive gene or the APOE
     locus (_site_lock), and not a site any study ties to a sensitive trait (e.g. prostate cancer loci of PSA levels)."""
     ex, out = _explorer(), []
@@ -806,8 +815,8 @@ def _open_sites(db, items, gates_list):
     return out
 
 
-@functools.lru_cache(maxsize=None)
-def _study_needs(c, p):
+@functools.cache
+def _study_needs(c: str, p: int) -> frozenset[str]:
     """The unlocks ('apoe', 'health') any GWAS study at this position needs, from the trait ids it is mapped to and
     from its own names (reported trait, EFO label): the ids of 'Parkinson's disease-related grey matter volume atrophy'
     or of a misspelt 'sporadic Creutzfeld Jacob disease' carry no sensitive label."""
@@ -816,14 +825,14 @@ def _study_needs(c, p):
            WHERE a.chrom = ? AND a.pos = ?''', (c, p))))
 
 
-def _study_need(r):
+def _study_need(r: sqlite3.Row) -> frozenset[str]:
     """The unlocks one GWAS study needs, by its own names (reported trait, EFO label) and the trait ids it maps to."""
     st = _sensitive_traits()
     return frozenset().union(_label_need(r['trait']), _label_need(r['efo_label']),
                              *(st[t] for t in (r['efo'] or '').split(',') if t in st))
 
 
-def _open_sv(db, calls, gates):
+def _open_sv(db: sqlite3.Connection, calls: list[dict[str, Any]], gates: Collection[str]) -> list[dict[str, Any]]:
     """Structural and copy-number calls the viewer may see: loss-of-heterozygosity calls are runs of homozygosity
     ('roh'); a call over a gene linked to hereditary cancer or neurodegeneration, or over APOE, needs that unlock."""
     ex, out = _explorer(), []
@@ -839,14 +848,14 @@ def _open_sv(db, calls, gates):
     return out
 
 
-def _explorer():
+def _explorer() -> ModuleType:
     from . import explorer
     return explorer
 
 
 # -- each person's finished analyses
 
-def t_get_results(s, d, person, section, focus=None):
+def t_get_results(s: Scope, d: dict[str, Any], person: str, section: str, focus: str | None = None) -> dict[str, Any]:
     g, gates = s.person(person)
     if section == 'overview':
         secs = {}
@@ -886,20 +895,20 @@ def t_get_results(s, d, person, section, focus=None):
     return _compact(section, _relatives(redact(r, gates, health=section not in ('prs', 'roh')), s), focus) | _lock_note(gates)
 
 
-def _carrier_text(s):
+def _carrier_text(s: str) -> str:
     """The carrier summary as it may read while health findings are locked: no count of opt-in results, and no 'none
     found' that is untrue when the only result is an opt-in one (fixed wording either way)."""
     return FURTHER.sub('', s).replace(NONE_FOUND, ' No carrier finding is shown outside the opt-in health section.')
 
 
-def _cite(x, refs):
+def _cite(x: Any, refs: dict[str, Any]) -> Any:
     """x with curated-data source keys replaced by the reference itself ({name, url})."""
     if isinstance(x, dict):
         return {k: refs.get(v, v) if k == 'source' and isinstance(v, str) else _cite(v, refs) for k, v in x.items()}
     return [_cite(v, refs) for v in x] if isinstance(x, list) else x
 
 
-def _compact(section, r, focus):
+def _compact(section: str, r: dict[str, Any], focus: str | None) -> dict[str, Any]:
     """A section in a size the model can read: with `focus`, only the entries that mention it (in full); otherwise
     the large tables summarised (PGx drug guidance, the carrier gene table, trait genotype details)."""
     r = dict(r)
@@ -962,11 +971,11 @@ def _compact(section, r, focus):
 
 # -- the knowledge base and the explorer's views
 
-def t_search_knowledge(s, d, query):
+def t_search_knowledge(s: Scope, d: dict[str, Any], query: str) -> dict[str, Any]:
     return {'hits': _explorer().search(query, limit=25)}
 
 
-def t_gene_details(s, d, person, gene):
+def t_gene_details(s: Scope, d: dict[str, Any], person: str, gene: str) -> dict[str, Any]:
     ex = _explorer()
     g, gates = s.person(person)
     out = ex.gene(gene, g.id)
@@ -1030,7 +1039,7 @@ def t_gene_details(s, d, person, gene):
     return res | _lock_note(gates)
 
 
-def _importance(v):
+def _importance(v: dict[str, Any]) -> tuple[bool, bool, bool, bool, bool, int]:
     """Sort key: ClinVar pathogenic, loss of function, other protein-changing or splice, other ClinVar-classified,
     other coding, then UTR and flanking variants."""
     c, csq = v.get('clinvar') or {}, v.get('consequence') or ''
@@ -1038,7 +1047,7 @@ def _importance(v):
             bool(re.search(r'utr|upstream|downstream', csq)), v['pos'])
 
 
-def _open_traits(items, gates):
+def _open_traits(items: list[dict[str, Any]], gates: Collection[str]) -> list[dict[str, Any]]:
     """Genotyped GWAS items minus the trait names that need an unlock. An item whose own (strongest) association needs
     one is left out, except at a curated trait site, which keeps only the genotype and a pointer to the curated result
     (HERC2's strongest association is 'cutaneous melanoma or hair colour')."""
@@ -1054,12 +1063,12 @@ def _open_traits(items, gates):
     return out
 
 
-def _needs(text, gates):
+def _needs(text: str | None, gates: Collection[str]) -> str | None:
     """The unlock a condition or trait name still needs from these gates ('health', 'apoe') or None."""
     return next((k for k in ('health', 'apoe') if k in _label_need(text) and k not in gates), None)
 
 
-def _label_need(text):
+def _label_need(text: str | None) -> frozenset[str]:
     """The unlocks a condition or trait name needs: 'apoe' for Alzheimer disease, dementia and their markers, 'health'
     for cancer, its proxies and neurodegeneration. The APOE unlock covers only its own words, so 'frontotemporal
     dementia' needs both."""
@@ -1072,7 +1081,7 @@ def _label_need(text):
     return frozenset(need)
 
 
-def _open_records(records, gates):
+def _open_records(records: list[dict[str, Any]], gates: Collection[str]) -> list[dict[str, Any]]:
     """ClinVar records as the viewer may see them: one that classifies a variant as pathogenic (or conflicting) for a
     condition that needs an unlock is left out, as _site_lock() does for look-ups; the rest lose such condition names."""
     out = []
@@ -1085,7 +1094,7 @@ def _open_records(records, gates):
     return out
 
 
-def _open_variants(vs, gates):
+def _open_variants(vs: list[dict[str, Any]], gates: Collection[str]) -> list[dict[str, Any]]:
     """Variant records minus those with a locked ClinVar classification (see _open_records), ClinVar text cleaned."""
     out = []
     for v in vs:
@@ -1099,7 +1108,7 @@ def _open_variants(vs, gates):
     return out
 
 
-def _lean(v):
+def _lean(v: dict[str, Any]) -> dict[str, Any]:
     """A variant record with what an answer needs: position, alleles, call quality, consequence, ClinVar, labels."""
     c = v.get('clinvar')
     return {k: v[k] for k in ('chrom', 'pos', 'ref', 'alt', 'gene', 'rsid', 'zygosity', 'consequence', 'hgvs_c', 'hgvs_p',
@@ -1110,14 +1119,14 @@ def _lean(v):
 
 
 @functools.cache
-def _guardrails():
+def _guardrails() -> dict[core.Site, dict[str, Any]]:
     """{(chrom, pos, ref, alt): rule}: the carrier panel's curated labels (uncertain, milder or low-penetrance alleles)."""
     from . import carrier
     return carrier.panel()['guardrails']
 
 
 @functools.cache
-def _see_also():
+def _see_also() -> dict[str | tuple[str, int], list[str]]:
     """{gene symbol or (chrom, pos): the get_results call with Mendel's curated result for it}."""
     from . import carrier, pgx, traits
     out = collections.defaultdict(list)
@@ -1134,12 +1143,12 @@ def _see_also():
 
 
 @functools.cache
-def _trait_rsids():
+def _trait_rsids() -> dict[str, dict[str, Any]]:
     from . import traits
     return {v['rsid']: v for t in traits.TRAITS for v in t['variants'] if v.get('rsid')}
 
 
-def t_condition_details(s, d, person, condition_id):
+def t_condition_details(s: Scope, d: dict[str, Any], person: str, condition_id: str) -> dict[str, Any]:
     ex = _explorer()
     g, gates = s.person(person)
     out = ex.condition(condition_id, g.id)
@@ -1172,7 +1181,7 @@ def t_condition_details(s, d, person, condition_id):
             'limitations': out['limitations']} | _lock_note(gates)
 
 
-def trait_scope(db, trait_id, gates):
+def trait_scope(db: sqlite3.Connection, trait_id: str, gates: Collection[str]) -> tuple[list[str], str, str | None]:
     """(GWAS trait ids, label, the unlock still missing or None) of a condition or GWAS trait id; ToolError if unknown.
     Used by scan_trait and by the couple planner's polygenic tendencies."""
     ex = _explorer()
@@ -1194,7 +1203,7 @@ def trait_scope(db, trait_id, gates):
     return traits, label, lock
 
 
-def t_scan_trait(s, d, person, trait_id):
+def t_scan_trait(s: Scope, d: dict[str, Any], person: str, trait_id: str) -> dict[str, Any]:
     """All GWAS Catalog associations of a trait (or a condition's mapped traits) with the person's genotypes."""
     ex = _explorer()
     g, gates = s.person(person)
@@ -1232,9 +1241,10 @@ def t_scan_trait(s, d, person, trait_id):
 # -- genotypes and variant searches
 
 SPEC = re.compile(r'(?:chr)?([0-9]{1,2}|X|Y|MT?):(\d+)(?::([ACGT]+):([ACGT]+))?', re.I)
+Lookup = tuple[str, int, str, str | None]  # (chrom, pos, ref, alt) as asked for; alt None: whatever is there
 
 
-def _sites(db, spec):
+def _sites(db: sqlite3.Connection, spec: str) -> tuple[list[Lookup], list[tuple[str, frozenset[str]]]]:
     """'rs123' | 'chrom:pos:ref:alt' | 'chrom:pos' -> ([(chrom, pos, ref, alt or None)], what is known there as
     [(text, the unlocks it needs)])."""
     ex = _explorer()
@@ -1281,24 +1291,24 @@ def _sites(db, spec):
     return sites, [(x, _label_need(x)) for x in _labels(sites)] + known
 
 
-def _record_need(r):
+def _record_need(r: sqlite3.Row) -> frozenset[str]:
     """The unlocks a ClinVar record's condition names need."""
     return frozenset().union(*map(_label_need, (r['conditions'] or '').split('; ')))
 
 
-def _labels(sites):
+def _labels(sites: Iterable[Lookup]) -> list[str]:
     """Mendel's curated labels at these sites (e.g. MEFV p.Glu148Gln: uncertain significance)."""
     return [f"Mendel's carrier screen: {x['hgvs']} in {x['gene']} is '{x['label']}': {x['note']}"
             for st in sites for k, x in _guardrails().items() if k[:2] == st[:2] and (st[3] is None or k == st)]
 
 
-def _genes_at(db, sites):
+def _genes_at(db: sqlite3.Connection, sites: Iterable[Lookup]) -> dict[Lookup, list[str]]:
     ex = _explorer()
     return {st: [x['symbol'] for x in ex._genes_in(db, st[0], st[1], st[1] + len(st[2]) - 1)] for st in sites}
 
 
 @functools.cache
-def _trait_sites():
+def _trait_sites() -> set[tuple[str, int]]:
     try:
         from . import traits
         return {(x[0], x[1]) for x in traits.SITES}
@@ -1306,7 +1316,7 @@ def _trait_sites():
         return set()
 
 
-def _site_lock(db, site, genes, gates_list):
+def _site_lock(db: sqlite3.Connection, site: Lookup, genes: list[str], gates_list: Sequence[Collection[str]]) -> str | None:
     """The consent a site still needs before anyone's genotype there may be shown, or None: 'apoe' at the APOE locus;
     'health' in genes linked to hereditary cancer or neurodegeneration, or at a ClinVar pathogenic record for such a
     condition, except the trait sites the Traits page shows without an opt-in (e.g. HERC2 eye colour)."""
@@ -1328,13 +1338,13 @@ def _site_lock(db, site, genes, gates_list):
     return None
 
 
-def _records_at(g, c, p):
+def _records_at(g: core.Genome, c: str, p: int) -> list[tuple[str, str]]:
     """The person's variant records that start at this position, [(ref, alt)], an indel anchored here included."""
     rows = core.lines(['bcftools', 'query', '-r', f'{c}:{p}-{p}', '-f', '%POS\t%REF\t%ALT\n', g.variants])
     return [(r, a) for pos, r, a in (ln.split('\t') for ln in rows) if int(pos) == p]
 
 
-def _call(g, site):
+def _call(g: core.Genome, site: Lookup) -> dict[str, Any]:
     """One person's call at a site, in words."""
     c, p, ref, alt = site
     if alt is None:  # position only: the alleles there, and any indel that starts here (its anchor reads as reference)
@@ -1346,6 +1356,7 @@ def _call(g, site):
         if indels:
             out['indels_starting_here'] = {f'{r}>{b}': _call(g, (c, p, r, b)) for r, b in indels}
         return out | _caveat(c, p, ref, None)
+    site = cast(core.Site, site)  # alt is known from here on
     k = g.genotypes([site], min_dp=8)[site]
     st, n = k['state'], k['ploidy']
     if st == 'nocall':
@@ -1353,6 +1364,7 @@ def _call(g, site):
     if st == 'other':
         return {'state': f"a different allele here ({k.get('other')})", 'depth': k.get('dp'), 'filter': k.get('filter')}
     d = k['dosage']
+    assert d is not None  # set for every 'alt' and 'ref' call
     # the other alleles this person has at the same position (split multi-allelic records) fill the slots before REF
     lab = lambda r, a: a if len(r) == len(a) == 1 else f'{r}>{a}'  # noqa: E731
     others = [(r, a) for r, a in _records_at(g, c, p) if (r, a) != (ref, alt)] if d < n else []
@@ -1368,7 +1380,7 @@ def _call(g, site):
             'filter': k.get('filter'), **_caveat(c, p, ref, alt)}
 
 
-def _caveat(c, p, ref, alt):
+def _caveat(c: str, p: int, ref: str, alt: str | None) -> dict[str, str]:
     tags = core.difficult(c, p, p + len(ref or 'N') - 1)
     if 'lowmap_segdup' in tags:
         return {'call_caveat': 'paralogous or low-mappability sequence: less reliable, needs confirmation'}
@@ -1377,7 +1389,7 @@ def _caveat(c, p, ref, alt):
     return {}
 
 
-def t_lookup_genotypes(s, d, people, variants):
+def t_lookup_genotypes(s: Scope, d: dict[str, Any], people: list[str], variants: list[str]) -> dict[str, Any]:
     pairs = [s.person(p) for p in people]
     db = kb.connect()
     out = []
@@ -1408,8 +1420,9 @@ CONSEQUENCES = {'loss_of_function': None, 'missense': ('missense',), 'splice': (
                                      'start_lost', 'stop_lost', 'splice_donor', 'splice_acceptor')}
 
 
-def t_find_variants(s, d, person, genes=None, region=None, clinvar=None, consequence=None, zygosity=None,
-                    min_confidence=None, limit=50):
+def t_find_variants(s: Scope, d: dict[str, Any], person: str, genes: list[str] | None = None, region: str | None = None,
+                    clinvar: str | None = None, consequence: str | None = None, zygosity: str | None = None,
+                    min_confidence: str | None = None, limit: int = 50) -> dict[str, Any]:
     ex = _explorer()
     from . import variants
     g, gates = s.person(person)
@@ -1468,7 +1481,7 @@ def t_find_variants(s, d, person, genes=None, region=None, clinvar=None, consequ
 
 # -- family and couple
 
-def t_family_relationships(s, d):
+def t_family_relationships(s: Scope, d: dict[str, Any]) -> dict[str, Any]:
     if not s.family:
         raise _withheld('family')
     try:
@@ -1493,7 +1506,7 @@ def t_family_relationships(s, d):
             'note': 'Kinship 0.25 = parent-child or full siblings, 0.125 = second degree, ~0 = unrelated.'}
 
 
-def _couple(s, a, b):
+def _couple(s: Scope, a: str, b: str) -> tuple[core.Genome, core.Genome]:
     if not s.couple:
         raise _withheld('couple')
     (ga, _), (gb, _) = s.person(a), s.person(b)
@@ -1502,7 +1515,7 @@ def _couple(s, a, b):
     return (ga, gb) if ga.sex == 'male' else (gb, ga)
 
 
-def t_couple_report(s, d, partner_a, partner_b):
+def t_couple_report(s: Scope, d: dict[str, Any], partner_a: str, partner_b: str) -> dict[str, Any]:
     from . import couple
     _couple(s, partner_a, partner_b)
     try:
@@ -1520,7 +1533,8 @@ def t_couple_report(s, d, partner_a, partner_b):
     return redact(out, gates) | _lock_note(gates)
 
 
-def t_child_genotype_odds(s, d, partner_a, partner_b, variants):
+def t_child_genotype_odds(s: Scope, d: dict[str, Any], partner_a: str, partner_b: str,
+                          variants: list[str]) -> dict[str, Any]:
     """Exact child genotype distributions at the given sites, by the child's sex; sites within 1 Mb of each other are
     combined as whole parental haplotypes (phased by transmission when a parent's own parents are in Mendel)."""
     from . import couple
@@ -1559,7 +1573,7 @@ def t_child_genotype_odds(s, d, partner_a, partner_b, variants):
         at.setdefault(x[:2], []).append(x)
     for h in (hf, hm):  # alleles at one position are one locus: a parent's different alts sit on opposite copies
         for same in (v for v in at.values() if len(v) > 1):
-            used = {i for x in same if isinstance(h.get(x), tuple) for i in (0, 1) if h[x][i]}
+            used = {i for x in same if isinstance(h.get(x), tuple) for i in (0, 1) if cast(tuple[int, int], h[x])[i]}
             for x in (x for x in same if h.get(x) == 'het'):
                 free = next((i for i in (0, 1) if i not in used), None)
                 if free is not None:
@@ -1574,6 +1588,7 @@ def t_child_genotype_odds(s, d, partner_a, partner_b, variants):
             groups.append([st])
     for grp in groups:
         said = {(who, x): _call(g, x) for who, g in (('father', father), ('mother', mother)) for x in grp}
+        row: dict[str, Any]
         row = {'variants': [f'{label[x]} ({x[0]}:{x[1]}:{x[2]}:{x[3]}, {", ".join(genes[x]) or "intergenic"})' for x in grp],
                **{who: {label[x]: said[(who, x)].get('genotype') or said[(who, x)]['state'] for x in grp}
                   for who in ('father', 'mother')}}
@@ -1595,6 +1610,7 @@ def t_child_genotype_odds(s, d, partner_a, partner_b, variants):
                 out.append(row)
                 continue
         gf, gm = couple._gametes([hf.get(x) for x in grp]), couple._gametes([hm.get(x) for x in grp])
+        assert gf is not None and gm is not None  # the sites without a call were set aside
         for sex, key in (('female', 'daughters'), ('male', 'sons')):
             dist = {}
             for a, pa in gf:
@@ -1633,9 +1649,10 @@ Already on the page: {shown}.
 </planner>"""
 
 
-def _planner_brief(job):
+def _planner_brief(job: Job) -> str:
     from . import prs
     s = job.scope
+    assert s.planner and job.shown is not None  # only for a question asked from the couple planner
     f, m = s.planner
     curated = [f"{x['id']} {x['trait']}" for x in prs.catalog()['scores']
                if 'alzheimer' not in x['trait'].lower() or 'apoe' in s.couple_gates]
@@ -1643,7 +1660,7 @@ def _planner_brief(job):
                           shown=', '.join(job.shown) or 'nothing yet')
 
 
-def t_add_to_planner(s, d, trait_id, explanation):
+def t_add_to_planner(s: Scope, d: dict[str, Any], trait_id: str, explanation: str) -> dict[str, Any]:
     """Work out one trait's spread among the couple's possible children and show it on the planner page."""
     from . import couple
     if not s.planner:
@@ -1676,7 +1693,7 @@ def t_add_to_planner(s, d, trait_id, explanation):
 
 # -- exploratory mode: hypotheses tested with Mendel's statistics (mendel/stats.py), shown as charts (figure events)
 
-def t_run_statistical_test(s, d, test, hypothesis, **args):
+def t_run_statistical_test(s: Scope, d: dict[str, Any], test: str, hypothesis: str, **args: Any) -> dict[str, Any]:
     from . import stats
     try:
         r = stats.run(test, args)
@@ -1686,7 +1703,8 @@ def t_run_statistical_test(s, d, test, hypothesis, **args):
     return {'hypothesis': hypothesis, **r, '_figures': [fig]}
 
 
-def t_test_trait_burden(s, d, person, trait_id, alternative='two-sided'):
+def t_test_trait_burden(s: Scope, d: dict[str, Any], person: str, trait_id: str,
+                        alternative: str = 'two-sided') -> dict[str, Any]:
     """Whether a person carries more (or fewer) of a trait's GWAS risk alleles than the study population would: the
     couple planner's score for the trait (couple.gwas_sites) against its Hardy-Weinberg expectation from the allele
     frequencies the study reported, weighted by the reported effects and as a plain count of risk alleles."""
@@ -1701,6 +1719,7 @@ def t_test_trait_burden(s, d, person, trait_id, alternative='two-sided'):
         raise ToolError(str(e).strip("'\"")) from None
     if lock:
         raise _withheld(lock, f'{g.name} and {label}')
+    assert st is not None  # gwas_sites() names the study whenever nothing is locked
     _explorer()._genotype(g, db, items)
     used = [i for i in items if couple._counted(i)]
     if len(used) < 3:
@@ -1757,7 +1776,9 @@ def t_test_trait_burden(s, d, person, trait_id, alternative='two-sided'):
                           'series': [{'name': 'Share of the z score', 'points': bars}]}]}
 
 
-def t_plot_figure(s, d, kind, title, caption, series, x_label='', y_label='', reference=None, log_scale=False):
+def t_plot_figure(s: Scope, d: dict[str, Any], kind: str, title: str, caption: str, series: list[dict[str, Any]],
+                  x_label: str = '', y_label: str = '', reference: float | None = None,
+                  log_scale: bool = False) -> dict[str, Any]:
     from . import stats
     try:
         f = stats.ai_figure(kind, title, caption, series, x_label, y_label, reference, log_scale)
@@ -1768,7 +1789,7 @@ def t_plot_figure(s, d, kind, title, caption, series, x_label='', y_label='', re
 
 # -- literature (Europe PMC: PubMed abstracts, preprints and open-access full text; free, no key)
 
-def _scrub(s, text):
+def _scrub(s: Scope | None, text: str) -> str:
     """Search terms minus the names of everyone in Mendel, whole and in parts (searches leave the computer)."""
     names = {x for g in core.genomes() for x in (g.name, g.id)}
     for name in sorted(names | {p for n in names for p in re.split(r'[\s_-]+', n) if len(p) >= 3}, key=len, reverse=True):
@@ -1776,13 +1797,13 @@ def _scrub(s, text):
     return ' '.join(text.split())
 
 
-def _get(url, timeout=25):
+def _get(url: str, timeout: float = 25) -> bytes:
     req = urllib.request.Request(url, headers={'User-Agent': UA, 'Accept': 'application/json'})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read()
 
 
-def _paper(r, d):
+def _paper(r: dict[str, Any], d: dict[str, Any]) -> dict[str, Any]:
     pmid, doi = r.get('pmid'), r.get('doi')
     return {'title': r.get('title'), 'authors': (r.get('authorString') or '')[:150],
             'journal': ((r.get('journalInfo') or {}).get('journal') or {}).get('title') or r.get('journalTitle'),
@@ -1797,7 +1818,8 @@ def _paper(r, d):
 SORTS = {'relevance': None, 'most_cited': 'CITED desc', 'newest': 'P_PDATE_D desc'}
 
 
-def t_search_literature(s, d, query, sort='relevance', since_year=None, limit=8):
+def t_search_literature(s: Scope, d: dict[str, Any], query: str, sort: str = 'relevance', since_year: int | None = None,
+                        limit: int = 8) -> dict[str, Any]:
     q = _scrub(s, query)
     if not q:
         raise ToolError('the query is empty once personal names are removed')
@@ -1811,7 +1833,7 @@ def t_search_literature(s, d, query, sort='relevance', since_year=None, limit=8)
     return {'query': q, 'hits': data.get('hitCount'), 'papers': papers}
 
 
-def t_read_article(s, d, id):
+def t_read_article(s: Scope, d: dict[str, Any], id: str) -> dict[str, Any]:
     x = id.strip()
     doi = x.removeprefix('https://doi.org/')
     q = (f'EXT_ID:{x} AND SRC:MED' if re.fullmatch(r'\d{1,9}', x) else f'PMCID:{x.upper()}' if re.fullmatch(r'PMC\d+', x, re.I)
@@ -1837,7 +1859,7 @@ def t_read_article(s, d, id):
     return out
 
 
-def _link_key(url):
+def _link_key(url: str) -> tuple[str, str]:
     """One paper or page however it is linked: PubMed, Europe PMC and PMC links by id, DOIs, else the bare URL."""
     u = url.rstrip('.,;:')
     m = re.search(r'(?:pubmed\.ncbi\.nlm\.nih\.gov/|ncbi\.nlm\.nih\.gov/pubmed/|europepmc\.org/(?:abstract|article)/MED/)(\d+)', u, re.I)
@@ -1852,7 +1874,7 @@ def _link_key(url):
     return 'url', re.sub(r'^https?://(www\.)?', '', u.split('#')[0]).rstrip('/').lower()
 
 
-def _link_keys(text):
+def _link_keys(text: str) -> set[tuple[str, str]]:
     """Every paper or page a tool result names: its links, and the PMIDs, PMCIDs and DOIs of its records."""
     keys = {_link_key(u) for u in LINK_RX.findall(text)}
     keys |= {('pmid', x) for x in re.findall(r'(?:"pmid":"?|PMID:? ?)(\d{1,9})', text)}
@@ -1860,12 +1882,12 @@ def _link_keys(text):
     return keys | {('doi', x.lower().rstrip('.')) for x in re.findall(r'"doi":"(10\.\d{4,9}/[^"]+)"', text)}
 
 
-def unverified(answer, seen):
+def unverified(answer: str | None, seen: set[tuple[str, str]]) -> list[str]:
     """The answer's links that nothing returned while answering (recalled rather than retrieved)."""
     return [u for u in dict.fromkeys(x.rstrip('.,;:') for x in LINK_RX.findall(answer or '')) if _link_key(u) not in seen]
 
 
-HANDLERS = {
+HANDLERS: dict[str, Callable[..., dict[str, Any]]] = {
     'get_results': t_get_results, 'search_knowledge': t_search_knowledge, 'gene_details': t_gene_details,
     'condition_details': t_condition_details, 'scan_trait': t_scan_trait, 'lookup_genotypes': t_lookup_genotypes,
     'find_variants': t_find_variants, 'family_relationships': t_family_relationships, 'couple_report': t_couple_report,
@@ -1877,7 +1899,7 @@ PERSON = {'type': 'string', 'description': 'A person id from <people>.'}
 VARIANTS = {'type': 'array', 'maxItems': 40, 'items': {'type': 'string'},
             'description': "rsIDs (e.g. 'rs4988235'), GRCh38 'chrom:pos:ref:alt' (e.g. '7:117559590:ATCT:A', "
                            "left-aligned as in ClinVar/gnomAD) or 'chrom:pos' (what is at that position)."}
-TOOLS = [  # provider-neutral specs; providers convert them to their own tool format (the order stays fixed for caching)
+TOOLS: list[dict[str, Any]] = [  # provider-neutral specs; providers convert them to their own tool format (the order stays fixed for caching)
     {'name': 'get_results',
      'description': "Read one of Mendel's finished analyses for a person. Call it first when the question is about "
                     "an existing finding or a whole area. Sections: 'overview' (data quality, sex, a summary of every "
@@ -1981,7 +2003,7 @@ TOOLS = [  # provider-neutral specs; providers convert them to their own tool fo
      'parameters': {'type': 'object', 'properties': {'id': {'type': 'string', 'description': 'PMID, PMCID or DOI.'}},
                     'required': ['id']}},
 ]
-PLANNER_TOOLS = [  # offered only to questions asked from the couple planner page
+PLANNER_TOOLS: list[dict[str, Any]] = [  # offered only to questions asked from the couple planner page
     {'name': 'add_to_planner',
      'description': "Add a polygenic tendency to the couple planner page the user is looking at. Mendel works out the "
                     "exact spread of the trait among the couple's possible children (from a curated polygenic score, or "
@@ -2001,7 +2023,7 @@ PLANNER_TOOLS = [  # offered only to questions asked from the couple planner pag
 NUMBERS = {'type': 'array', 'maxItems': 2000, 'items': {'type': 'number'}}
 ALTERNATIVE = {'type': 'string', 'enum': ['two-sided', 'greater', 'less'],
                'description': 'The side of H1, chosen before you look at the result (default two-sided).'}
-EXPLORE_TOOLS = [  # offered only in the exploratory mode
+EXPLORE_TOOLS: list[dict[str, Any]] = [  # offered only in the exploratory mode
     {'name': 'run_statistical_test',
      'description': "Test a hypothesis on numbers from this conversation's tool results. Mendel computes the test and "
                     'shows its chart to the user, and returns the statistic, p-value, effect size with 95% CI, how to '
@@ -2060,14 +2082,14 @@ SPEC_BY_NAME = {t['name']: t for t in TOOLS + PLANNER_TOOLS + EXPLORE_TOOLS}
 assert set(SPEC_BY_NAME) == set(HANDLERS)
 
 
-def system(literature):
+def system(literature: str) -> str:
     return SYSTEM.replace('{literature}', literature)
 
 
 # ---------------------------------------------------------------- routes
 
 @route('GET', '/api/ai/status')
-def status_route(h):
+def status_route(h: Handler) -> dict[str, Any]:
     cfg = settings()
     out = {'provider': cfg.get('provider') or 'anthropic', 'providers': {},
            'depths': [{'id': k, 'label': v['label'], 'note': v['note'], 'cap': v['cap'], 'tools': v['tools']}
@@ -2084,10 +2106,11 @@ def status_route(h):
 
 
 @route('POST', '/api/ai/settings')
-def settings_route(h):
+def settings_route(h: Handler) -> dict[str, Any]:
     b = h.body_json()
     pid = b.get('provider')
     mod = get_provider(pid)
+    assert isinstance(pid, str)  # get_provider() rejected anything else
     cfg = settings()
     new, note = mod.configure(dict(cfg.get(pid) or {}), b)
     cfg[pid], cfg['provider'] = new, pid
@@ -2096,7 +2119,7 @@ def settings_route(h):
 
 
 @route('DELETE', '/api/ai/settings')
-def forget_route(h, provider=''):
+def forget_route(h: Handler, provider: str = '') -> dict[str, str]:
     cfg = settings()
     if provider not in PROVIDERS:
         raise ValueError('unknown AI provider')
@@ -2106,7 +2129,7 @@ def forget_route(h, provider=''):
 
 
 @route('POST', '/api/ai/models')
-def models_route(h):
+def models_route(h: Handler) -> dict[str, Any]:
     """Model ids an OpenAI-compatible endpoint offers (its /models list), for the settings form. A POST, so a page on
     another site cannot make Mendel call an address of its choosing."""
     b = h.body_json()
@@ -2119,7 +2142,7 @@ def models_route(h):
     return {'models': mod.list_models(dict(settings().get(provider) or {}), base_url)}
 
 
-def _pause(job):
+def _pause(job: Job) -> None:
     """Keep a question that stopped before its answer, so it can go on (the newest PAUSED_MAX, for PAUSED_FOR seconds)."""
     with PAUSED_LOCK:
         now = time.time()
@@ -2131,14 +2154,14 @@ def _pause(job):
             PAUSED.popitem(last=False)
 
 
-def _narrowed(was, now):
+def _narrowed(was: Scope, now: Scope) -> bool:
     """Whether the viewer's people or unlocks (Scope) now allow less than a question was asked with."""
     return (set(now.people) != set(was.people) or any(not was.people[p] <= now.people[p] for p in was.people)
             or (was.family and not now.family) or (was.couple and not now.couple)
             or not was.couple_gates <= now.couple_gates or (was.couple_prs and not now.couple_prs))
 
 
-def resume(body):
+def resume(body: dict[str, Any]) -> Job:
     """The question body['resume'] names, which stopped before its answer, to go on from its last completed step with
     everything it found so far (its transcript and tool results, budget, figures and retrieved links): only with the same
     provider, and while the viewer still allows all it was asked with (it keeps that scope). KeyError once it is gone."""
@@ -2172,10 +2195,10 @@ def resume(body):
 
 
 @route('POST', '/api/ai/ask')
-def ask_route(h):
+def ask_route(h: Handler) -> EllipsisType:
     lock, live, final, last = threading.Lock(), [], [''], [time.time()]
 
-    def emit(event):
+    def emit(event: dict[str, Any]) -> None:
         kind = event.get('type')
         if kind == 'text':
             live.append(event['text'])
@@ -2210,7 +2233,7 @@ def ask_route(h):
     emit({'type': 'job', 'id': job.id, 'resumed': bool(body.get('resume'))})  # the page can ask to go on with it
     quiet = threading.Event()
 
-    def heartbeat():  # long thinking, slow look-ups and retries can be silent for minutes
+    def heartbeat() -> None:  # long thinking, slow look-ups and retries can be silent for minutes
         while not quiet.wait(HEARTBEAT / 2):
             if time.time() - last[0] >= HEARTBEAT:
                 emit({'type': 'ping'})
@@ -2313,7 +2336,7 @@ if __name__ == '__main__':
     look = t_lookup_genotypes(locked, d, [one], ['rs429358', 'rs6733839', 'rs4988235'])['results']
     assert [isinstance(x['genotypes'], str) for x in look] == [True, True, False], 'APOE / BIN1 / lactase look-ups'
     assert 'genotypes' in fit(t_lookup_genotypes(locked, d, [one], ['rs4988235']), d['chars']), 'genotypes dropped'
-    def section(i, k, f):
+    def section(i: str, k: str, f: str | None) -> dict[str, Any] | str:
         try:
             return t_get_results(locked, d, i, k, f)
         except ToolError as e:  # a locked section is withheld whole

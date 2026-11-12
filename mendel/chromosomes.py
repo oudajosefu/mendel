@@ -32,10 +32,12 @@ import itertools
 import json
 import re
 import sqlite3
+from collections.abc import Callable, Collection, Iterable, Mapping
 from pathlib import Path
+from typing import Any, cast
 
 from . import core, kb, variants
-from .server import route
+from .server import Handler, route
 
 BANDS = Path(__file__).parent / 'data' / 'cytobands.json'
 GATES = frozenset(('health', 'apoe', 'roh', 'family'))
@@ -77,29 +79,29 @@ LIMITS = {
 # ---------------------------------------------------------------- the ideogram (the same for everyone)
 
 @functools.cache
-def ideogram():
+def ideogram() -> dict[str, list[list[Any]]]:
     """{chrom: [[start, end, band, stain]]} for chromosomes 1-22, X and Y."""
     return json.loads(BANDS.read_text())['bands']
 
 
 @functools.cache
-def lengths():
+def lengths() -> dict[str, int]:
     return {c: b[-1][1] for c, b in ideogram().items()} | {'MT': 16569}
 
 
 @functools.cache
-def _starts(chrom):
+def _starts(chrom: str) -> list[int]:
     return [b[0] for b in ideogram()[chrom]]
 
 
-def band(chrom, pos):
+def band(chrom: str, pos: int) -> str | None:
     """The cytogenetic band at a position, e.g. 'q31.2' (None on the mitochondrial chromosome)."""
     if chrom not in ideogram():
         return None
     return ideogram()[chrom][max(0, bisect.bisect_right(_starts(chrom), pos) - 1)][2]
 
 
-def chromosomes():
+def chromosomes() -> list[dict[str, Any]]:
     out = []
     for c in core.CHROMS:
         b = ideogram().get(c, [])
@@ -109,21 +111,21 @@ def chromosomes():
     return out
 
 
-def _source():
+def _source() -> dict[str, Any]:
     return {k: v for k, v in json.loads(BANDS.read_text())['source'].items() if k in ('name', 'url', 'licence')}
 
 
-def _apoe(chrom, start, end):
+def _apoe(chrom: str, start: int, end: int) -> bool:
     return chrom == APOE[0] and start < APOE[2] and end > APOE[1]
 
 
-def _gates(unlocked):
+def _gates(unlocked: str | Iterable[str]) -> frozenset[str]:
     return frozenset((unlocked or '').split(',')) & GATES if isinstance(unlocked, str) else frozenset(unlocked) & GATES
 
 
 # ---------------------------------------------------------------- where something is
 
-def locate(q, g=None):
+def locate(q: str, g: core.Genome | None = None) -> dict[str, Any]:
     """Where a chromosome ('chr7', 'X'), band ('7q31.2', '20p11', '1p'), position or region ('7:117,559,590'), rsID or
     gene symbol is. With a genome, an rsID that no knowledge-base table has is looked for in that person's variants."""
     from . import explorer
@@ -162,7 +164,8 @@ def locate(q, g=None):
     return _place('gene', r['symbol'], r['chrom'], r['start'], r['end'], gene=r['symbol'])
 
 
-def _place(kind, label, c, s, e, frame=None, gene=None):
+def _place(kind: str, label: str, c: str, s: int, e: int, frame: tuple[int, int, str | None] | None = None,
+           gene: str | None = None) -> dict[str, Any]:
     """A located thing with the window that shows it in context: itself with a margin, or its gene."""
     n = lengths()[c]
     if frame is None:
@@ -172,7 +175,7 @@ def _place(kind, label, c, s, e, frame=None, gene=None):
             'gene': frame[2], 'band': band(c, s)}
 
 
-def _gene_frame(c, s, e):
+def _gene_frame(c: str, s: int, e: int) -> tuple[int, int, str | None]:
     """The window for a single site: the gene it lies in (protein-coding first), else 5,000 letters around it."""
     r = kb.connect().execute('''SELECT symbol, start, end FROM genes WHERE chrom = ? AND start <= ? AND end >= ? AND
                                 symbol NOT LIKE 'ENSG%' ORDER BY biotype != 'protein_coding', mane IS NULL, end - start
@@ -184,7 +187,7 @@ def _gene_frame(c, s, e):
     return max(1, r['start'] - pad), min(n, r['end'] + pad), r['symbol']
 
 
-def _rsid(db, rs, g=None):
+def _rsid(db: sqlite3.Connection, rs: int, g: core.Genome | None = None) -> tuple[str, int, int]:
     """(chrom, start, end) of an rsID: ClinVar, the GWAS Catalog, Mendel's trait and medication sites, else the person's
     own variant file."""
     from . import explorer
@@ -207,7 +210,7 @@ def _rsid(db, rs, g=None):
                    + ('' if g is None else ", nor in this person's variants"))
 
 
-def locate_many(qs, g=None):
+def locate_many(qs: Iterable[str], g: core.Genome | None = None) -> tuple[dict[str, dict[str, Any]], list[str]]:
     """locate() for several terms: ({term: place}, [the terms nothing was found for])."""
     found, unknown = {}, []
     for q in dict.fromkeys(x.strip() for x in qs if x.strip()):
@@ -220,34 +223,36 @@ def locate_many(qs, g=None):
 
 # ---------------------------------------------------------------- where a person's results sit
 
-def copies(g):
+def copies(g: core.Genome) -> dict[str, int | None]:
     """{chrom: how many copies of it this person has}: 2, 1 (a male's X and Y; the mitochondrial chromosome, present in
     many identical copies), 0 (a female's Y) or None (X and Y while the genetic sex is unknown)."""
     mid = lambda c: lengths()[c] // 2  # noqa: E731  (outside the pseudo-autosomal regions)
     return {c: None if c in ('X', 'Y') and g.sex is None else g.ploidy(c, mid(c)) for c in core.CHROMS}
 
 
-def marks(g, unlocked=()):
+def marks(g: core.Genome, unlocked: str | Iterable[str] = ()) -> list[dict[str, Any]]:
     """Where this person's results sit, for the sections the viewer unlocked (see the module docstring)."""
     stamp = tuple(sorted((p.name, p.stat().st_mtime_ns) for p in (g.dir / 'results').glob('*.json')))
     return [dict(m) for m in _marks(g.id, stamp, _gates(unlocked))]
 
 
 @functools.lru_cache(maxsize=64)
-def _marks(gid, stamp, gates):  # stamp: the result files as they are now, so a re-analysis is picked up
+def _marks(gid: str, stamp: tuple[tuple[str, int], ...], gates: frozenset[str]) -> list[dict[str, Any]]:
+    # stamp: the result files as they are now, so a re-analysis is picked up
     g, out, by_gene = core.Genome(gid), [], []
 
-    def add(module, kind, label, detail, needs=(), pin=True, gene=None, chrom=None, start=None, end=None):
+    def add(module: str, kind: str, label: str, detail: str | None, needs: Iterable[str] = (), pin: bool = True,
+            gene: str | None = None, chrom: str | None = None, start: Any = None, end: Any = None) -> None:
         m = {'module': module, 'kind': kind, 'label': label, 'detail': detail, 'gene': gene, 'pin': pin}
         if chrom is None:
             by_gene.append((m, set(needs)))
         elif chrom in core.CHROMS and set(needs) | ({'apoe'} if _apoe(chrom, start, end or start) else set()) <= gates:
             out.append(m | {'chrom': chrom, 'start': start, 'end': end or start})
 
-    def site(v):
+    def site(v: dict[str, Any]) -> dict[str, Any]:
         return {'chrom': str(v.get('chrom')), 'start': v.get('pos'), 'end': (v.get('pos') or 0) + len(v.get('ref') or 'N') - 1}
 
-    def what(v):
+    def what(v: dict[str, Any]) -> str:
         return ' '.join(str(x) for x in (v.get('gene'), v.get('hgvs_p') or v.get('rsid'), _zyg(v.get('zygosity'))) if x)
 
     r = g.result('health') or {}
@@ -314,15 +319,15 @@ def _marks(gid, stamp, gates):  # stamp: the result files as they are now, so a 
     return out
 
 
-def _zyg(z):
+def _zyg(z: str | None) -> str | None:
     return {'het': 'one copy', 'hom': 'two copies', 'hemi': 'the single copy'}.get(z, z)
 
 
-def _list(x):
+def _list(x: Any) -> list[dict[str, Any]]:
     return x if isinstance(x, list) else [x] if isinstance(x, dict) else []
 
 
-def _gene_spans(symbols):
+def _gene_spans(symbols: Collection[str]) -> dict[str, list[tuple[str, int, int]]]:
     """{symbol: [(chrom, start, end)]} from the knowledge base; a pseudo-autosomal gene is on both X and Y."""
     from . import explorer
     out = {}
@@ -335,7 +340,7 @@ def _gene_spans(symbols):
     return out
 
 
-def _parents(g, gates):
+def _parents(g: core.Genome, gates: frozenset[str]) -> dict[str, str] | None:
     """{father, mother}: the ids of this person's parents when both are in Mendel and family comparisons are unlocked."""
     if 'family' not in gates:
         return None
@@ -346,7 +351,7 @@ def _parents(g, gates):
 
 # ---------------------------------------------------------------- one window
 
-def view(gid, chrom, start, end, unlocked=()):
+def view(gid: str, chrom: str, start: int | str, end: int | str, unlocked: str | Iterable[str] = ()) -> dict[str, Any]:
     """The tracks of chrom:start-end for one person (see the module docstring)."""
     from . import ai, explorer
     g, c, gates = explorer._genome(gid), explorer._chrom(chrom), _gates(unlocked)
@@ -389,7 +394,8 @@ def view(gid, chrom, start, end, unlocked=()):
     if span <= LETTERS:
         seq = out['sequence'] = core.refseq(c, s, e)
 
-        def bases(ps):  # the window's own letters, and the few a codon needs from across an intron or the window's edge
+        def bases(ps: set[int]) -> dict[int, str]:
+            # the window's own letters, and the few a codon needs from across an intron or the window's edge
             rest = {(c, p) for p in ps if not s <= p <= e}
             return {p: seq[p - s] for p in ps if s <= p <= e} | \
                 ({p: b for (_, p), b in explorer._ref_bases(rest).items()} if rest else {})
@@ -404,7 +410,7 @@ def view(gid, chrom, start, end, unlocked=()):
     return env
 
 
-def _genes(db, c, s, e, span):
+def _genes(db: sqlite3.Connection, c: str, s: int, e: int, span: int) -> list[dict[str, Any]]:
     """The genes that overlap [s, e]: every named one up to CODING letters, protein-coding ones beyond; exon and coding
     structure of the MANE Select (else canonical) transcript up to KNOWN letters."""
     from . import explorer
@@ -414,9 +420,9 @@ def _genes(db, c, s, e, span):
                           WHERE g.chrom = ? AND g.start <= ? AND g.end >= ? AND g.symbol NOT LIKE 'ENSG%'
                           {"AND g.biotype = 'protein_coding'" if span > CODING else ''}
                           ORDER BY g.start''', (c, e, s)).fetchall()
-    out = [{'symbol': r['symbol'], 'name': r['name'], 'start': r['start'], 'end': r['end'], 'strand': r['strand'],
-            'biotype': r['biotype'], 'sensitive': bool(r['sensitive']), 'transcript': r['mane'], 'exons': None,
-            'cds': None} for r in rows]
+    out: list[dict[str, Any]] = [{'symbol': r['symbol'], 'name': r['name'], 'start': r['start'], 'end': r['end'],
+                                  'strand': r['strand'], 'biotype': r['biotype'], 'sensitive': bool(r['sensitive']),
+                                  'transcript': r['mane'], 'exons': None, 'cds': None} for r in rows]
     if span <= KNOWN:
         parts = {}
         for r in explorer._in(db, 'SELECT transcript, start, end, kind FROM exons WHERE transcript IN ({}) ORDER BY start',
@@ -427,7 +433,7 @@ def _genes(db, c, s, e, span):
     return out
 
 
-def _open(v, sens, gates):
+def _open(v: dict[str, Any], sens: set[str], gates: frozenset[str]) -> bool:
     """Whether the viewer may see this variant: one in (or assigned by ClinVar to) a gene linked to hereditary cancer or
     neurodegeneration needs the health opt-in, one at the APOE locus its own (the rules of the gene and region pages)."""
     from .ai import APOE_GENES
@@ -437,7 +443,7 @@ def _open(v, sens, gates):
     return 'apoe' in gates or not (_apoe(v['chrom'], v['pos'], v['pos'] + len(v['ref']) - 1) or genes & APOE_GENES)
 
 
-def _shape(v):
+def _shape(v: dict[str, Any]) -> dict[str, Any]:
     """The shared variant dict plus what the tracks draw: its last reference position, its kind and its impact."""
     ref, alt = v['ref'], v['alt']
     v['end'] = v['pos'] + len(ref) - 1
@@ -446,7 +452,7 @@ def _shape(v):
     return v
 
 
-def kind(ref, alt):
+def kind(ref: str, alt: str) -> str:
     """snv, ins (letters added after the first one), del (letters after the first one removed) or mnv (anything else)."""
     if len(ref) == len(alt) == 1:
         return 'snv'
@@ -455,7 +461,7 @@ def kind(ref, alt):
     return 'del' if len(alt) == 1 and ref.startswith(alt) else 'mnv'
 
 
-def impact(consequence):
+def impact(consequence: str | None) -> str:
     """lof (predicted loss of function), protein (changes the protein otherwise), silent (coding, same protein) or other."""
     c = (consequence or '').split('&')
     if any(x.lstrip('*') in variants.LOF for x in c):
@@ -465,7 +471,7 @@ def impact(consequence):
     return 'silent' if any(x.lstrip('*') in ('synonymous', 'stop_retained') for x in c) else 'other'
 
 
-def reads(g, c, s, e):
+def reads(g: core.Genome, c: str, s: int, e: int) -> list[list[Any]]:
     """How well [s, e] was read, from the person's gVCF: sorted, non-overlapping [[start, end, state, depth]] with state
     'var' (a PASS variant call), 'ref' (a reference block that certifies the reference: PASS, called, depth >= 8) or
     'low' (read, but not confidently); depth is a block's minimum depth. A stretch without an entry has no record."""
@@ -482,7 +488,7 @@ def reads(g, c, s, e):
     return merge(recs, s, e)
 
 
-def merge(recs, s, e):
+def merge(recs: Iterable[tuple[int, int, str, int | None]], s: int, e: int) -> list[list[Any]]:
     """Records (start, end, state, depth) as sorted, non-overlapping intervals within [s, e]: where two overlap the more
     certain state wins (var, then ref, then low), and neighbours in the same state are joined (the lower depth kept)."""
     rank, out = {'low': 0, 'ref': 1, 'var': 2}, []
@@ -508,7 +514,7 @@ def merge(recs, s, e):
     return out
 
 
-def _difficult(tag, c, s, e):
+def _difficult(tag: str, c: str, s: int, e: int) -> list[list[int]]:
     """GIAB difficult stretches (1-based, inclusive) overlapping [s, e]."""
     starts, ends = core._giab(tag, c)
     out, i = [], max(0, bisect.bisect_right(starts, s - 1) - 1)
@@ -519,11 +525,12 @@ def _difficult(tag, c, s, e):
     return out
 
 
-def _density(g, c, s, e, sens, gates, bins=150):
+def _density(g: core.Genome, c: str, s: int, e: int, sens: set[str], gates: frozenset[str],
+             bins: int = 150) -> dict[str, Any]:
     """How many variants each stretch of a wide window holds: {start, bin, counts}. Nothing is counted where the viewer
     has not unlocked the variants (a sensitive gene, the APOE locus), so a count never tells of one."""
     size = max(1, -(-(e - s + 1) // bins))
-    counts = [0] * -(-(e - s + 1) // size)
+    counts: list[Any] = [0] * -(-(e - s + 1) // size)
     for ln in core.lines(['bcftools', 'query', '-r', f'{c}:{s}-{e}', '-f', '%POS\n', g.variants]):
         if s <= int(ln) <= e:
             counts[(int(ln) - s) // size] += 1
@@ -537,7 +544,7 @@ def _density(g, c, s, e, sens, gates, bins=150):
     return {'start': s, 'bin': size, 'counts': counts}
 
 
-def _phase(g, c, items, parents):
+def _phase(g: core.Genome, c: str, items: list[dict[str, Any]], parents: dict[str, str] | None) -> bool:
     """Marks each heterozygous variant with the copy it sits on (copy 0: the chromosome from the father, 1: from the
     mother) where a parent's genotype settles it; True when anything could be traced."""
     het = [v for v in items if v['zygosity'] == 'het']
@@ -550,12 +557,12 @@ def _phase(g, c, items, parents):
     return True
 
 
-def origin(father, mother):
+def origin(father: Mapping[str, Any], mother: Mapping[str, Any]) -> int | None:
     """The copy (0: paternal, 1: maternal) that carries a child's heterozygous allele, from the parents' calls
     ({dosage, ploidy} as Genome.genotypes returns them), or None when they do not settle it: both could have passed it
     on, the parent it would come from was not read there, or the genotypes do not fit (a sequencing error far more often
     than a new variant)."""
-    def passes(call):  # how many copies of the allele this parent can hand down
+    def passes(call: Mapping[str, Any]) -> tuple[int, ...]:  # how many copies of the allele this parent can hand down
         d, n = call.get('dosage'), call.get('ploidy')
         if d is None or not n:
             return (0, 1)  # not read (or no such chromosome): anything
@@ -567,7 +574,8 @@ def origin(father, mother):
     return copy if (mother if copy else father).get('dosage') else None  # seen in that parent, not only ruled out in the other
 
 
-def _known(g, db, c, s, e, items, sens, gates):
+def _known(g: core.Genome, db: sqlite3.Connection, c: str, s: int, e: int, items: list[dict[str, Any]], sens: set[str],
+           gates: frozenset[str]) -> dict[str, Any]:
     """What the knowledge base holds in the window: ClinVar's pathogenic and likely pathogenic records (carried: whether
     the person's variants shown here include it) and the GWAS Catalog's sites with the person's count of each risk
     allele, both under the rules of Ask AI's look-ups (ai._open_sites, ai._open_traits)."""
@@ -589,10 +597,12 @@ def _known(g, db, c, s, e, items, sens, gates):
     keys = ('rsid', 'pos', 'ref', 'gene', 'risk_allele', 'raf', 'p_value', 'or_beta', 'ci', 'trait', 'traits', 'n', 'author',
             'year', 'pmid', 'url', 'genotype', 'risk_count', 'note')
     return {'clinvar': clinvar, 'clinvar_records': len(rows),
-            'gwas': sorted(({k: i.get(k) for k in keys} for i in ai._open_traits(sites, gates)), key=lambda i: i['pos'])}
+            'gwas': sorted(({k: i.get(k) for k in keys} for i in ai._open_traits(sites, gates)),
+                           key=lambda i: cast(int, i['pos']))}  # every GWAS site has a position
 
 
-def _gene_codons(gene, bases, s, e, mito):
+def _gene_codons(gene: dict[str, Any], bases: Callable[[set[int]], dict[int, str]], s: int, e: int,
+                 mito: bool) -> dict[str, Any] | None:
     """The codons of a gene's transcript that touch [s, e], or None when it has no coding sequence there."""
     cds = gene.get('cds')
     if not cds or cds[0][0] > e or cds[-1][1] < s:
@@ -601,7 +611,8 @@ def _gene_codons(gene, bases, s, e, mito):
     return {'gene': gene['symbol'], 'strand': gene['strand'], 'transcript': gene['transcript'], 'items': items} if items else None
 
 
-def codons(cds, strand, bases, s, e, mito=False):
+def codons(cds: list[list[int]], strand: str, bases: Callable[[set[int]], dict[int, str]], s: int, e: int,
+           mito: bool = False) -> list[list[Any]]:
     """The codons of a coding sequence that touch [s, e]: [[number, amino acid (one letter, * for stop), [its three
     positions in reading order]]], in reading order. cds: the coding segments [[start, end]] on the forward strand
     (frame 0 at the first coding base); bases(positions) -> {position: forward-strand base}. A codon split by an intron
@@ -609,7 +620,7 @@ def codons(cds, strand, bases, s, e, mito=False):
     segs = sorted(cds, reverse=strand == '-')
     ends = list(itertools.accumulate(b - a + 1 for a, b in segs))  # coding letters up to and including each segment
 
-    def at(i):  # the position of coding letter i (0-based, in reading order)
+    def at(i: int) -> int:  # the position of coding letter i (0-based, in reading order)
         k = bisect.bisect_right(ends, i)
         off = i - (ends[k - 1] if k else 0)
         return segs[k][1] - off if strand == '-' else segs[k][0] + off
@@ -630,7 +641,7 @@ def codons(cds, strand, bases, s, e, mito=False):
     return out
 
 
-def _summary(g, out, items):
+def _summary(g: core.Genome, out: dict[str, Any], items: list[dict[str, Any]]) -> str:
     r, cp = out['region'], out['copies']
     span = r['end'] - r['start'] + 1
     where = f"Chromosome {r['chrom']}" + (f", band {r['band']}" + (f" to {r['band_end']}" if r['band_end'] != r['band'] else '')
@@ -654,13 +665,13 @@ def _summary(g, out, items):
 # ---------------------------------------------------------------- routes
 
 @route('GET', '/api/chromosomes')
-def _chromosomes_route(h, **_):
+def _chromosomes_route(h: Handler, **_: str) -> dict[str, Any]:
     return {'chromosomes': chromosomes(), 'par': {c: [list(p) for p in ps] for c, ps in core.PAR.items()},
             'sources': [_source()]}
 
 
 @route('GET', '/api/chromosomes/marks')
-def _marks_route(h, genome=None, unlocked='', **_):
+def _marks_route(h: Handler, genome: str | None = None, unlocked: str = '', **_: str) -> dict[str, Any]:
     from . import explorer
     if not genome:
         raise ValueError('genome is required')
@@ -670,14 +681,16 @@ def _marks_route(h, genome=None, unlocked='', **_):
 
 
 @route('GET', '/api/chromosomes/view')
-def _view_route(h, genome=None, chrom=None, start=None, end=None, unlocked='', **_):
+def _view_route(h: Handler, genome: str | None = None, chrom: str | None = None, start: str | None = None,
+                end: str | None = None, unlocked: str = '', **_: str) -> dict[str, Any]:
     if not (genome and chrom and (start or '').isdigit() and (end or '').isdigit()):
         raise ValueError('genome, chrom, start and end are required')
+    assert start and end  # digits, as checked above
     return view(genome, chrom, start, end, unlocked)
 
 
 @route('GET', '/api/chromosomes/locate')
-def _locate_route(h, q='', genome=None, **_):
+def _locate_route(h: Handler, q: str = '', genome: str | None = None, **_: str) -> dict[str, Any]:
     from . import explorer
     g = explorer._genome(genome) if genome else None
     if ',' not in q:
@@ -688,7 +701,7 @@ def _locate_route(h, q='', genome=None, **_):
 
 # ---------------------------------------------------------------- self-check: python3 -m mendel.chromosomes
 
-def _check_reference():
+def _check_reference() -> None:
     fai = {ln.split('\t')[0]: int(ln.split('\t')[1]) for ln in open(str(core.REF) + '.fai')}
     assert all(fai[c] == n for c, n in lengths().items()), 'the bands do not end where the reference chromosomes do'
     db = kb.connect()
@@ -705,12 +718,12 @@ def _check_reference():
     assert set(found) == {'AR', 'PAX1', '20p11'} and unknown == ['NOSUCHGENE']
 
 
-def _span(db, sym):
+def _span(db: sqlite3.Connection, sym: str) -> tuple[str, int, int]:
     r = db.execute('SELECT chrom, start, end FROM genes WHERE symbol = ? ORDER BY mane IS NULL', (sym,)).fetchone()
     return r['chrom'], r['start'], r['end']
 
 
-def _check_views():
+def _check_views() -> None:
     gs = [g for g in core.genomes() if g.meta.get('status') == 'ready']
     assert gs, 'no genomes imported'
     g = gs[0]
@@ -750,7 +763,7 @@ def _check_views():
         assert y['copies']['n'] == 0 and not y['items'] and 'no Y chromosome' in y['summary']
 
 
-def _check_phase():
+def _check_phase() -> None:
     """A child's variants traced to a parent must be ones that parent carries (trios from family.json)."""
     f = core.DATA / 'family' / 'family.json'
     trios = json.loads(f.read_text()).get('trios', []) if f.exists() else []

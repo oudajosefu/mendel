@@ -57,16 +57,20 @@ import bisect
 import csv
 import gzip
 import hashlib
+import http.client
 import itertools
 import json
 import math
 import random
 import re
+import sqlite3
 import tempfile
 import time
 import urllib.request
+from collections.abc import Callable, Iterable
 from operator import itemgetter, mul
 from pathlib import Path
+from typing import Any
 
 from . import core, kb
 
@@ -95,6 +99,7 @@ MIN_REPORT = 0.01        # components below this are pooled as "other / unresolv
 MIN_SITES = 5_000
 OTHER = 'other / unresolved'
 COMPLEMENT = str.maketrans('ACGT', 'TGCA')
+Chain = dict[str, tuple[list[int], list[int], list[int], list[str], list[int], int]]  # see _chain()
 
 
 # ------------------------------------------------------------------ reference panel
@@ -102,13 +107,13 @@ COMPLEMENT = str.maketrans('ACGT', 'TGCA')
 UA = {'User-Agent': 'Mendel/1.0 (local-first personal genome app)'}
 
 
-def _open(url, extra=None):
+def _open(url: str, extra: dict[str, str] | None = None) -> http.client.HTTPResponse:
     """urlopen with a User-Agent: Harvard Dataverse answers 403 without one."""
     return urllib.request.urlopen(urllib.request.Request(url, headers={**UA, **(extra or {})}),
                                   timeout=600)
 
 
-def _fetch(url, dest):
+def _fetch(url: str, dest: str | Path) -> Path:
     """kb.fetch, but with the User-Agent Dataverse insists on: cached, atomic download."""
     dest = Path(dest)
     if dest.exists():
@@ -123,7 +128,7 @@ def _fetch(url, dest):
     return dest
 
 
-def _src(name):
+def _src(name: str) -> Path:
     """Download one small AADR metadata file (md5-checked) into resources/ancestry/src/."""
     fid, md5 = AADR[name]
     dest = _fetch(DATAVERSE + str(fid), SRC / f'compatibility_HO.{name}')
@@ -137,18 +142,18 @@ def _src(name):
     return dest
 
 
-def _defs():
+def _defs() -> dict[str, Any]:
     return json.loads(DEFS.read_text())
 
 
-def _label_cluster(defs):
+def _label_cluster(defs: dict[str, Any]) -> tuple[dict[str, str], dict[str, str], re.Pattern[str]]:
     """{AADR group label: cluster}, {label: exclusion reason} and the outlier-suffix pattern."""
     table = {L: c['cluster'] for c in defs['clusters'] for L in c['aadr_labels']}
     excl = {L: e['reason'] for e in defs['excluded'] for L in e['aadr_labels']}
     return table, excl, re.compile(defs['excluded_by_pattern']['pattern'])
 
 
-def _members():
+def _members() -> tuple[list[tuple[int, str]], list[str], dict[str, int], dict[str, dict[str, int]], int]:
     """Reference individuals to use: [(row index in .geno, cluster)], counts, and sampling places.
 
     Present-day only, QC/outlier labels and cross-regionally admixed panels dropped, one row per
@@ -160,7 +165,7 @@ def _members():
     table, excl, outlier = _label_cluster(defs)
     split = re.compile(r'[-_]\d+$')          # AADR family splits: Yakut_1-1, Cypriot-2, Mixtec_1
 
-    def cluster(label):
+    def cluster(label: str) -> str | None:
         for _ in range(3):                   # the base label, then up to two split suffixes removed
             if label in table:
                 return table[label]
@@ -210,7 +215,7 @@ def _members():
     return members, order, counts, places, len(rows)
 
 
-def _chain():
+def _chain() -> Chain:
     """Parse the UCSC hg19->GRCh38 chain into per-autosome blocks sorted by hg19 start.
 
     Returns {chrom: ([t_start], [size], [q_start], [strand], [q_size], max_size)}. Only blocks that
@@ -254,7 +259,7 @@ def _chain():
     return out
 
 
-def _lift(chain, chrom, pos):
+def _lift(chain: Chain, chrom: str, pos: int) -> tuple[int, str] | None:
     """hg19 1-based position -> (GRCh38 position, strand) or None when absent or ambiguous."""
     b = chain.get(chrom)
     if not b:
@@ -274,7 +279,7 @@ def _lift(chain, chrom, pos):
     return hit
 
 
-def _ref_bases(sites):
+def _ref_bases(sites: Iterable[tuple[str, int]]) -> dict[tuple[str, int], str]:
     """Reference base at many (chrom, pos) in one samtools pass (the batched form of core.refseq)."""
     out = {}
     with tempfile.NamedTemporaryFile('w', suffix='.txt', delete=False) as t:
@@ -293,7 +298,7 @@ def _ref_bases(sites):
     return out
 
 
-def _sites(chain):
+def _sites(chain: Chain) -> tuple[list[tuple[int, str, int, str, str, str, bool]], dict[str, int], dict[str, int]]:
     """Panel SNPs lifted to GRCh38, with REF/ALT and strand resolved against the reference.
 
     Returns ([(snp row index, chrom, pos, ref, alt, rsid, swap)], dropped, resolved) where `swap` is
@@ -355,7 +360,7 @@ def _sites(chain):
     return sites, drop, resolved
 
 
-def _geno_header():
+def _geno_header() -> tuple[int, int, int]:
     """(n_individuals, n_snps, record length) from the first bytes of the transposed .geno file."""
     with _open(DATAVERSE + str(AADR_GENO), {'Range': 'bytes=0-47'}) as resp:
         head = resp.read(48)
@@ -365,7 +370,7 @@ def _geno_header():
     return nind, nsnp, max(48, -(-nsnp // 4))
 
 
-def _ranges(members, rlen, gap=64):
+def _ranges(members: list[tuple[int, str]], rlen: int, gap: int = 64) -> list[tuple[int, int, int, int]]:
     """Byte ranges covering the wanted individual records, coalescing runs separated by <= gap rows."""
     idx = [i for i, _c in members]
     spans, start, prev = [], idx[0], idx[0]
@@ -384,7 +389,8 @@ DOSE = (0, 1, 2, 0)      # copies of .snp allele 1; 3 = missing
 CALLED = (2, 2, 2, 0)
 
 
-def _counts(sites, members, order, log=print):
+def _counts(sites: list[tuple[int, str, int, str, str, str, bool]], members: list[tuple[int, str]], order: list[str],
+            log: Callable[[str], None] = print) -> dict[str, tuple[list[int], list[int]]]:
     """Per-cluster allele counts at `sites`, read from byte ranges of the AADR .geno file.
 
     Returns {cluster: ([alt copies], [called alleles])} in GRCh38 ALT orientation. Only the records of
@@ -437,7 +443,7 @@ def _counts(sites, members, order, log=print):
     return out
 
 
-def _fst(freqs, k):
+def _fst(freqs: list[float], k: int) -> float:
     """Nei's G_ST across clusters at one site, weighting every cluster equally."""
     bar = sum(freqs) / k
     if bar <= 0 or bar >= 1:
@@ -445,7 +451,7 @@ def _fst(freqs, k):
     return sum((f - bar) ** 2 for f in freqs) / (k * bar * (1 - bar))
 
 
-def build_panel(log=print):
+def build_panel(log: Callable[[str], None] = print) -> dict[str, Any]:
     """Download what is needed from AADR, compute cluster allele frequencies, write the panel, clean up.
 
     Peak extra disk is the ~0.6 GB of .geno records actually needed plus the ~35 MB of metadata; the
@@ -513,7 +519,7 @@ def build_panel(log=print):
 _PANEL = None
 
 
-def panel():
+def panel() -> tuple[dict[str, Any], list[core.Site], dict[str, list[float]]]:
     """(meta, sites, freqs) from resources/ancestry/panel.tsv.gz, building it on first use.
 
     sites: [(chrom, pos, ref, alt)] sorted; freqs: per cluster a list of ALT frequencies, same order.
@@ -535,16 +541,18 @@ def panel():
                 continue
             p = ln.rstrip('\n').split('\t')
             sites.append((p[0], int(p[1]), p[2], p[3]))
+            assert order is not None and freqs is not None  # the '#chrom' header line comes first
             for c, cell in zip(order, p[6:]):
                 a, t = cell.split(',')
                 freqs[c].append((int(a) + PSEUDO) / (int(t) + 2 * PSEUDO))
+    assert meta is not None and freqs is not None  # build_panel() writes both header lines
     _PANEL = (meta, sites, freqs)
     return _PANEL
 
 
 # ------------------------------------------------------------------ admixture model
 
-def _mix(q, freq, n):
+def _mix(q: list[float], freq: list[list[float]], n: int) -> list[float]:
     """The person's implied allele frequency at every site: p_i = sum_k q_k f_ki."""
     p = [0.0] * n
     for qk, fk in zip(q, freq):
@@ -553,7 +561,8 @@ def _mix(q, freq, n):
     return [1e-9 if x < 1e-9 else 1 - 1e-9 if x > 1 - 1e-9 else x for x in p]
 
 
-def _step(q, freq, dose, two, weights, p):
+def _step(q: list[float], freq: list[list[float]], dose: list[float], two: list[float], weights: list[float] | None,
+          p: list[float]) -> list[float]:
     """One EM map q -> q'. Monotone in the likelihood.
 
     q_k' is proportional to q_k * sum_i w_i [g_i f_ki/p_i + (2-g_i)(1-f_ki)/(1-p_i)], which rearranges
@@ -572,21 +581,22 @@ def _step(q, freq, dose, two, weights, p):
     return [x / norm for x in s]
 
 
-def _loglik(p, dose, two, weights):
+def _loglik(p: list[float], dose: list[float], two: list[float], weights: list[float] | None) -> float:
     if weights is None:
         return sum(g * math.log(x) + t * math.log(1 - x) for g, t, x in zip(dose, two, p))
     return sum(w * (g * math.log(x) + t * math.log(1 - x))
                for w, g, t, x in zip(weights, dose, two, p))
 
 
-def _simplex(q):
+def _simplex(q: list[float]) -> list[float] | None:
     """Clip an extrapolated point back onto the probability simplex, or None if it collapsed."""
     q = [x if x > 0 else 0.0 for x in q]
     s = sum(q)
     return [x / s for x in q] if s > 0 else None
 
 
-def _em(dose, freq, weights=None, start=None, iters=200, tol=1e-7):
+def _em(dose: list[float], freq: list[list[float]], weights: list[float] | None = None,
+        start: list[float] | None = None, iters: int = 200, tol: float = 1e-7) -> tuple[list[float], int, float]:
     """Fit cluster proportions by SQUAREM-accelerated EM; returns (q, iterations, loglik/site).
 
     dose: the person's ALT dosages (0/1/2) at N sites. freq: K lists of N cluster ALT frequencies.
@@ -644,7 +654,7 @@ def _em(dose, freq, weights=None, start=None, iters=200, tol=1e-7):
     return q, it, ll / n
 
 
-def _fit(dose, freq):
+def _fit(dose: list[float], freq: list[list[float]]) -> tuple[list[float], int, float, list[int]]:
     """Point estimate over every cluster: (proportions, rounds, loglik/site, clusters worth a CI).
 
     A loose first pass over all 16 clusters finds the handful that carry any share, then a tight pass
@@ -662,7 +672,7 @@ def _fit(dose, freq):
     return full, it1 + it2, ll, [i for i in active if full[i] >= 0.002]
 
 
-def _pearson(a, b):
+def _pearson(a: list[float], b: list[float]) -> float:
     """Correlation between the person's own allele frequencies and the panel's worldwide mean.
 
     This is the one check that catches a panel built the wrong way round: if the table counted the
@@ -679,7 +689,7 @@ def _pearson(a, b):
     return sum(map(mul, da, db)) / math.sqrt(va * vb) if va > 0 and vb > 0 else 0.0
 
 
-def _blocks(sites):
+def _blocks(sites: Iterable[core.Site]) -> tuple[list[int], int]:
     """Block id per site and the ordered list of distinct 5 Mb blocks."""
     ids, index = [], {}
     for chrom, pos, _r, _a in sites:
@@ -688,7 +698,8 @@ def _blocks(sites):
     return ids, len(index)
 
 
-def _bootstrap(dose, freq, sites, active, point, seed=20261103):
+def _bootstrap(dose: list[float], freq: list[list[float]], sites: Iterable[core.Site], active: list[int],
+               point: list[float], seed: int = 20261103) -> tuple[dict[int, tuple[float, float]], int, list[int]]:
     """5th/95th percentiles of each proportion over REPLICATES block-bootstrap replicates.
 
     Each replicate resamples the 5 Mb blocks of the genome with replacement - which is what makes the
@@ -732,7 +743,7 @@ def _bootstrap(dose, freq, sites, active, point, seed=20261103):
     return out, n_blocks, rounds
 
 
-def _jacobi(a, sweeps=100):
+def _jacobi(a: list[list[float]], sweeps: int = 100) -> tuple[list[float], list[list[float]]]:
     """Eigenvalues and eigenvectors of a small symmetric matrix (cyclic Jacobi rotations)."""
     n = len(a)
     a = [row[:] for row in a]
@@ -761,7 +772,7 @@ def _jacobi(a, sweeps=100):
     return [a[i][i] for i in range(n)], v
 
 
-def _pca(dose, freq, order):
+def _pca(dose: list[float], freq: dict[str, list[float]], order: list[str]) -> dict[str, Any]:
     """2-D PCA of the cluster frequency profiles with the person projected onto the same axes."""
     n = len(dose)
     mean = [sum(col) / len(order) for col in zip(*[freq[c] for c in order])]
@@ -795,7 +806,7 @@ def _pca(dose, freq, order):
 
 # ------------------------------------------------------------------ knowledge base
 
-def kb_step(db):
+def kb_step(db: sqlite3.Connection) -> None:
     """Build the reference panel and record the clusters in ancestry_clusters (no genotypes)."""
     meta = build_panel()
     db.executescript('''
@@ -831,7 +842,7 @@ LIMITATIONS = [
 ]
 
 
-def run(g):
+def run(g: core.Genome) -> dict[str, Any]:
     t0 = time.time()
     meta, sites, freqs = panel()
     order = [c['cluster'] for c in meta['clusters']]
@@ -893,7 +904,7 @@ def run(g):
             'limitations': LIMITATIONS, 'sources': _sources()}
 
 
-def _summary(comps, n):
+def _summary(comps: list[dict[str, Any]], n: int) -> str:
     real = [c for c in comps if c['cluster'] != OTHER]
     if not real:
         return 'No single reference cluster reached 1% of this genome.'
@@ -907,7 +918,7 @@ def _summary(comps, n):
             f'not a statement of identity or ancestry of particular relatives.')
 
 
-def _sources():
+def _sources() -> list[dict[str, str]]:
     meta = panel()[0]
     return [{'name': 'Allen Ancient DNA Resource (AADR), Human Origins present-day individuals',
              'version': meta['version'], 'url': AADR_DOI},
@@ -932,7 +943,7 @@ PLACE_WORDS = {'Russia': ('Russia', 'North Caucasus'), 'USA': ('United States', 
                'North Macedonia': ('North Macedonia', 'western Balkans')}
 
 
-def _audit_places(meta, defs, log=print):
+def _audit_places(meta: dict[str, Any], defs: dict[str, Any], log: Callable[[str], None] = print) -> int:
     """Check every cluster description against the places AADR actually recorded for its samples.
 
     The descriptions are the only provenance a user sees, so a country that contributes reference
@@ -956,7 +967,7 @@ def _audit_places(meta, defs, log=print):
     return bad
 
 
-def _audit_liftover(log=print):
+def _audit_liftover(log: Callable[[str], None] = print) -> int | None:
     """Independently re-check the hg19 -> GRCh38 liftover against rsID positions in the KB.
 
     The build's reference-base lookup fixes strand and REF/ALT but cannot reject a mislifted SNP (see
@@ -996,7 +1007,7 @@ def _audit_liftover(log=print):
     return len(bad)
 
 
-def _simulate(freq, q, n_sites, rng):
+def _simulate(freq: list[list[float]], q: list[float], n_sites: int, rng: random.Random) -> list[float]:
     """Genotypes drawn from a known mixture of cluster frequencies."""
     dose = []
     for j in range(n_sites):
@@ -1005,7 +1016,7 @@ def _simulate(freq, q, n_sites, rng):
     return dose
 
 
-def _selfcheck():
+def _selfcheck() -> float:
     meta, sites, freqs = panel()
     order = [c['cluster'] for c in meta['clusters']]
     freq = [freqs[c] for c in order]

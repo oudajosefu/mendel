@@ -57,6 +57,8 @@ All notable changes to Mendel are recorded here. The format follows
 - Mendel is a [uv](https://docs.astral.sh/uv/) project: `uv.lock` pins its development tools, `uv sync` sets them up,
   and CI runs its checks with uv. Running Mendel still needs only Python; `uv run mendel serve` gives the `mendel`
   command without a virtual environment to manage.
+- Every function in the Python code is annotated with types, which Astral's [ty](https://docs.astral.sh/ty/) checks
+  (and ruff that none is left out), in CI too.
 
 ### Fixed
 

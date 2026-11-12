@@ -14,13 +14,15 @@ import gzip
 import random
 import subprocess
 import tempfile
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
+from typing import Any
 
 from . import core
 
 SEED = 2026
 DP = 32  # every call and block: a clean 30x genome
-PEOPLE = [
+PEOPLE: list[dict[str, Any]] = [
     {'name': 'Alex Demo', 'sample': 'DEMO_ALEX', 'sex': 'male', 'mt': 'T2b', 'y': 'E-V13',
      'ancestry': {'Southern Europe': 0.6, 'Eastern Europe': 0.25, 'Anatolia & Caucasus': 0.15}},
     {'name': 'Sam Demo', 'sample': 'DEMO_SAM', 'sex': 'female', 'mt': 'H1a',
@@ -33,7 +35,8 @@ KNOWN = [  # (chrom, pos, ref, alt, {name: genotype}); REF is checked against GR
 FORMAT = 'GT:AD:DP:GQ:MIN_DP'
 
 
-def contig_lines(chrom, seq, calls, segments):
+def contig_lines(chrom: str, seq: bytes, calls: dict[int, tuple[str, str, str]],
+                 segments: Iterable[tuple[int, int, bool]]) -> Iterator[str]:
     """gVCF records for one contig: the calls {pos: (ref, alt, gt)} and reference blocks over the rest of each segment
     [(start, end, haploid)]. seq is the contig's reference (bytes) for the blocks' REF bases; a call that overlaps the
     one before it (a SNP inside a deletion) is dropped."""
@@ -57,13 +60,13 @@ def contig_lines(chrom, seq, calls, segments):
             pos, i = nxt + len(ref), i + 1
 
 
-def _draw(rng, freqs):
+def _draw(rng: random.Random, freqs: list[float]) -> str | None:
     """A genotype with one allele per ALT frequency in freqs; None when every allele is REF (a reference block)."""
     k = sum(rng.random() < q for q in freqs)
     return None if not k else '1' if len(freqs) == 1 else '1/1' if k == 2 else '0/1'
 
 
-def _ancestry_panel():
+def _ancestry_panel() -> dict[str, dict[int, tuple[str, str, dict[str, float]]]]:
     """{chrom: {pos: (ref, alt, {cluster: alt frequency})}} from the ancestry panel's per-cluster allele counts."""
     out, names = {}, None
     with gzip.open(core.RES / 'ancestry' / 'panel.tsv.gz', 'rt') as f:
@@ -72,12 +75,13 @@ def _ancestry_panel():
             if ln.startswith('#chrom'):
                 names = x[6:]
             elif not ln.startswith('#'):
+                assert names is not None  # the #chrom header line comes first
                 counts = [tuple(map(int, c.split(','))) for c in x[6:]]
                 out.setdefault(x[0], {})[int(x[1])] = (x[2], x[3], {k: (a + 0.5) / (n + 1) for k, (a, n) in zip(names, counts)})
     return out
 
 
-def _segments(chrom, length, sex):
+def _segments(chrom: str, length: int, sex: str) -> list[tuple[int, int, bool]]:
     if chrom == 'MT':
         return [(1, length, True)]
     if chrom == 'Y':  # a woman has no Y; a man's is written outside the PARs, which GRCh38 masks on Y
@@ -88,7 +92,7 @@ def _segments(chrom, length, sex):
     return [(1, length, False)]
 
 
-def _y_calls(hg):
+def _y_calls(hg: str) -> dict[int, tuple[str, str, str]]:
     """{pos: (ref, alt, '1')} for a man of Y haplogroup hg: derived alleles along his lineage, ancestral elsewhere,
     written only where that differs from the GRCh38 Y (itself an R1b man's)."""
     from . import haplogroups
@@ -106,18 +110,19 @@ def _y_calls(hg):
     return out
 
 
-def _mt_calls(hg, seq):
+def _mt_calls(hg: str, seq: bytes) -> dict[int, tuple[str, str, str]]:
     from . import haplogroups
     return {p: (chr(seq[p - 1]), b, '1') for (p, b) in haplogroups.expected_polys(hg)
             if isinstance(p, int) and b in ('A', 'C', 'G', 'T') and chr(seq[p - 1]) not in (b, 'N')}
 
 
-def _reference(chrom):
+def _reference(chrom: str) -> bytes:
     out = subprocess.run(['samtools', 'faidx', core.REF, chrom], capture_output=True, check=True).stdout
     return out[out.index(b'\n') + 1:].replace(b'\n', b'').upper()
 
 
-def write(folder, people=PEOPLE, progress=print):
+def write(folder: str | Path, people: list[dict[str, Any]] = PEOPLE,
+          progress: Callable[[str], object] = print) -> dict[str, Path]:
     """Write each person's gVCF into folder; returns {name: path}."""
     rng = random.Random(SEED)
     lengths = dict(ln.split('\t')[:2] for ln in Path(f'{core.REF}.fai').read_text().splitlines())
@@ -158,7 +163,7 @@ def write(folder, people=PEOPLE, progress=print):
                 continue
             for p in people:
                 n = 1 if chrom == 'X' and p['sex'] == 'male' and not core.in_par('X', pos) else 2
-                freqs = [f] * n if isinstance(f, float) else \
+                freqs = [f] * n if not isinstance(f, dict) else \
                     [f[c] for c in rng.choices(list(p['ancestry']), list(p['ancestry'].values()), k=n)]
                 gt = _draw(rng, freqs)
                 if gt:
@@ -191,7 +196,7 @@ def write(folder, people=PEOPLE, progress=print):
     return paths
 
 
-def run(progress=print):
+def run(progress: Callable[[str], None] = print) -> None:
     """Import and analyse the demo couple (those not imported yet)."""
     from . import analyze, ingest
     for tool in ('bcftools', 'tabix', 'bgzip', 'samtools'):

@@ -8,13 +8,16 @@ credential chain (ANTHROPIC_AUTH_TOKEN, an `ant auth login` profile). ANTHROPIC_
 import os
 import re
 import time
+from collections.abc import Callable
+from typing import Any, cast
 
 import anthropic
+from anthropic.types.beta import BetaContentBlock, BetaMessage, BetaMessageParam
 
 try:  # the SDK's HTTP library: a connection that drops mid-answer surfaces as its error
     from httpx2 import TransportError
 except ImportError:  # older SDKs
-    from httpx import TransportError
+    from httpx import TransportError  # ty: ignore[import-not-found]  # not installed alongside a current SDK
 
 from . import ai
 
@@ -23,7 +26,7 @@ NEW_WEB, OLD_WEB = ('web_search_20260209', 'web_fetch_20260209'), ('web_search_2
 FALLBACK_BETA, UPDATES_BETA = 'server-side-fallback-2026-07-01', 'thinking-display-updates-2026-08-18'
 # $ per million tokens: (input, output, cache read); 5-minute cache writes cost 1.25 x input. Haiku 5.5 bills 5x both
 # rates when a prompt exceeds 100K tokens. Web search: $10 per 1,000 searches.
-MODELS = {
+MODELS: dict[str, dict[str, Any]] = {
     'claude-opus-5-5': dict(label='Opus 5.5', note='Recommended: the most accurate per dollar', price=(4, 20, 0.20),
                             web=NEW_WEB, display='updates', fallback=True),
     'claude-sonnet-5-5': dict(label='Sonnet 5.5', note='Faster, about half the price of Opus', price=(2, 10, 0.20),
@@ -56,16 +59,16 @@ LITERATURE_HOWTO = ('Gather the literature needed to interpret the evidence: sea
                     'journal pages). Both are limited to scholarly and clinical sites.')
 
 
-def _key(cfg):
+def _key(cfg: dict[str, Any]) -> str | None:
     return os.environ.get('ANTHROPIC_API_KEY') or cfg.get('key')
 
 
-def _client(cfg):
+def _client(cfg: dict[str, Any]) -> anthropic.Anthropic:
     key = _key(cfg)
     return anthropic.Anthropic(api_key=key, max_retries=3) if key else anthropic.Anthropic(max_retries=3)
 
 
-def status(cfg):
+def status(cfg: dict[str, Any]) -> dict[str, Any]:
     key = _key(cfg)
     chain = bool(os.environ.get('ANTHROPIC_AUTH_TOKEN'))
     return {'ready': bool(key or chain), 'problem': None if key or chain else 'Add your Anthropic API key in AI settings.',
@@ -75,7 +78,7 @@ def status(cfg):
             'default_model': DEFAULT, 'priced': True, 'sdk': anthropic.__version__, 'web_search': True}
 
 
-def configure(cfg, body):
+def configure(cfg: dict[str, Any], body: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
     key = (body.get('key') or '').strip()
     if not key:
         if not _key(cfg):
@@ -98,28 +101,28 @@ def configure(cfg, body):
     return cfg, note
 
 
-def _msg(e):
+def _msg(e: Exception) -> str:
     """The error's message, including the API's own message from the body when there is one."""
     body = getattr(e, 'body', None)
     inner = (body.get('error') or {}).get('message') if isinstance(body, dict) and isinstance(body.get('error'), dict) else None
     return ' '.join(dict.fromkeys(filter(None, [str(getattr(e, 'message', e)), inner])))[:300]
 
 
-def _kind(e):
+def _kind(e: Exception) -> str | None:
     """The API's error type: an error event mid-stream arrives with the stream's own HTTP status (200)."""
     b = getattr(e, 'body', None)
     b = b.get('error') if isinstance(b, dict) and isinstance(b.get('error'), dict) else b
     return b.get('type') if isinstance(b, dict) else None
 
 
-def _retry(e):
+def _retry(e: Exception) -> bool:
     """A failure worth retrying the same turn for: the SDK already retried errors before the stream started, but
     not an overload or server error reported mid-stream, nor a connection that dropped mid-stream."""
     return isinstance(e, TransportError) or (isinstance(e, anthropic.APIStatusError) and e.status_code == 200
                                              and _kind(e) in TRANSIENT)
 
 
-def reason(e):
+def reason(e: Exception) -> str:
     """What a failed API call means for the person asking."""
     if isinstance(e, (anthropic.APIConnectionError, TransportError)):
         return "Mendel lost the connection to Anthropic's API. Check the internet connection and try again."
@@ -142,7 +145,7 @@ def reason(e):
     return f'Something went wrong while answering ({type(e).__name__}); see the server log.'
 
 
-def _tools(model, d, tools):
+def _tools(model: str, d: dict[str, Any], tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
     search, fetch = MODELS[model]['web']
     return ([{'name': t['name'], 'description': t['description'], 'input_schema': t['parameters'],
               'eager_input_streaming': True} for t in tools] +  # inputs are validated by ai.Toolbox
@@ -151,7 +154,7 @@ def _tools(model, d, tools):
               'max_content_tokens': 40000}])
 
 
-def _usage(model, msg):
+def _usage(model: str, msg: BetaMessage) -> tuple[dict[str, float], int]:
     """(token counts and estimated $ for one request, the size of its last prompt). Every sampling attempt is priced at
     its own model's rates: a declined attempt before a fallback is billed too."""
     u, st = msg.usage, msg.usage.server_tool_use
@@ -172,7 +175,7 @@ def _usage(model, msg):
     return n, (last.input_tokens or 0) + (last.cache_read_input_tokens or 0) + (last.cache_creation_input_tokens or 0)
 
 
-def _echo(content):
+def _echo(content: list[BetaContentBlock]) -> tuple[list[BetaContentBlock], list[BetaContentBlock]]:
     """(what to send back, the part that is live). After a mid-answer switch to a fallback model, the declined
     model's thinking, tool calls and unanswered server tool calls before the switch are left out, and its tool calls
     are not run (a refusal can cut a tool input short)."""
@@ -185,7 +188,7 @@ def _echo(content):
     return before + content[cut:], content[cut:]
 
 
-def _at(o, *path):
+def _at(o: Any, *path: str) -> Any:
     for p in path:
         o = o.get(p) if isinstance(o, dict) else getattr(o, p, None)
         if o is None:
@@ -193,7 +196,8 @@ def _at(o, *path):
     return o
 
 
-def _turn(client, params, messages, emit, check=lambda: None):
+def _turn(client: anthropic.Anthropic, params: dict[str, Any], messages: list[BetaMessageParam],
+          emit: Callable[[dict[str, Any]], None], check: Callable[[], None] = lambda: None) -> BetaMessage:
     """One streamed request: forward text, progress notes, web searches, sources and citations; return the message.
     check() raises ai.Interrupted once the viewer has gone: leaving the stream ends the generation, and its cost, there."""
     with client.beta.messages.stream(messages=messages, **params) as stream:
@@ -206,7 +210,7 @@ def _turn(client, params, messages, emit, check=lambda: None):
             elif ev.type == 'content_block_start' and ev.content_block.type == 'thinking':
                 emit({'type': 'note_start'})
             elif ev.type == 'content_block_stop':
-                b = ev.content_block
+                b: Any = ev.content_block  # duck-typed below: getattr and _at check which fields a block has
                 if b.type == 'server_tool_use':
                     emit({'type': 'web', 'name': b.name, 'input': b.input if isinstance(b.input, dict) else {}})
                 elif b.type == 'web_search_tool_result' and isinstance(b.content, list):
@@ -222,7 +226,7 @@ def _turn(client, params, messages, emit, check=lambda: None):
         return stream.get_final_message()
 
 
-def run(job, emit):
+def run(job: ai.Job, emit: Callable[[dict[str, Any]], None]) -> None:
     m, d = MODELS[job.model], job.depth
     client = _client(job.cfg)
     betas = [b for b, on in ((FALLBACK_BETA, m['fallback']), (UPDATES_BETA, m['display'] == 'updates')) if on]
@@ -233,7 +237,7 @@ def run(job, emit):
                   **({'fallbacks': 'default'} if m['fallback'] else {}))
     # The loop's state lives on the job, so a question that stopped (an error, a dropped connection, Stop) can go on
     # from its last completed step with everything it found (ai.resume): a turn joins the transcript with its results.
-    s = job.saved
+    s: dict[str, Any] | None = job.saved
     if s is None:
         messages = [x for q, a in job.history_turns() for x in ({'role': 'user', 'content': q}, {'role': 'assistant', 'content': a})]
         messages.append({'role': 'user', 'content': job.prompt()})
@@ -315,7 +319,7 @@ def run(job, emit):
     emit(job.done(model=s['model'] or job.model, fallback=s['fell_back']))
 
 
-def _calls(job, s):
+def _calls(job: ai.Job, s: dict[str, Any]) -> None:
     """A turn's tool calls, from where an interruption left them; then the turn and all its results join the
     transcript together (only tool results: a pending server tool resumes)."""
     p = s['pending']
@@ -338,12 +342,14 @@ if __name__ == '__main__':
     overload = anthropic.APIStatusError('o', response=httpx2.Response(200, request=httpx2.Request('POST', 'https://x')),
                                         body={'type': 'error', 'error': {'type': 'overloaded_error', 'message': 'Overloaded'}})
 
-    def play(script, depth='standard', job=None, stop_after=None, **over):
+    def play(script: list[Any], depth: str = 'standard', job: Any = None, stop_after: int | None = None,
+             **over: Any) -> tuple[list[dict[str, Any]], list[Any], Any]:
         """The loop on a scripted model (job: go on with a stopped one; stop_after: the viewer leaves after that many
         tool calls) -> (each request's params with the roles it sent, events, the job)."""
         calls, events = [], []
 
-        def fake(client, params, messages, emit, check=lambda: None):
+        def fake(client: anthropic.Anthropic, params: dict[str, Any], messages: list[BetaMessageParam],
+                 emit: Callable[[dict[str, Any]], None], check: Callable[[], None] = lambda: None) -> BetaMessage:
             calls.append({**params, 'sent': [x['role'] for x in messages]})
             step = script.pop(0)
             if isinstance(step, Exception):
@@ -355,29 +361,29 @@ if __name__ == '__main__':
             depth_ = dict(ai.DEPTHS[depth], **over)
             emit = events.append
             saved, gone = None, False
-            def __init__(self):
+            def __init__(self) -> None:
                 self.depth, self.usage, self.ran, self.stop_at = self.depth_, {'cost': 0.0}, [], stop_after
                 self.toolbox = N(used=0, call=self.call)
-            def call(self, name, args):
+            def call(self, name: str, args: Any) -> tuple[str, bool]:
                 self.ran.append(name)
                 self.gone = self.gone or self.stop_at == len(self.ran)
                 return '{}', False
-            def check(self):
+            def check(self) -> None:
                 if self.gone:
                     raise ai.Interrupted
-            def history_turns(self): return []
-            def prompt(self): return 'q'
-            def phases(self): return ('answer', 'review') if self.depth['review'] else ('answer',)
-            def add_usage(self, u): self.usage['cost'] += u['cost']
-            def over_budget(self): return self.usage['cost'] >= self.depth['cap']
-            def done(self, **k): return {'type': 'done', **k}
+            def history_turns(self) -> list[tuple[str, str]]: return []
+            def prompt(self) -> str: return 'q'
+            def phases(self) -> tuple[str, ...]: return ('answer', 'review') if self.depth['review'] else ('answer',)
+            def add_usage(self, u: dict[str, Any]) -> None: self.usage['cost'] += u['cost']
+            def over_budget(self) -> bool: return self.usage['cost'] >= self.depth['cap']
+            def done(self, **k: Any) -> dict[str, Any]: return {'type': 'done', **k}
         global _turn, time
         real, sleep = _turn, time.sleep
-        _turn, time.sleep = fake, lambda s: None
+        _turn, time.sleep = fake, lambda s: None  # ty: ignore[invalid-assignment]  # stand-ins for the self-check
         job = job or Job()
         job.gone = False
         try:
-            run(job, events.append)
+            run(cast(ai.Job, job), events.append)  # a stand-in with the parts of ai.Job the loop uses
         except ai.Interrupted:
             events.append('interrupted')
         finally:
@@ -417,14 +423,16 @@ if __name__ == '__main__':
     calls, ev, job = play([M('end_turn', B('text', text='final', citations=None))], job=job)
     assert calls[0]['sent'] == ['user', 'assistant', 'user'] and [e.get('phase') for e in ev].count('review') == 0
     # after a mid-answer fallback, only the live part's tool calls run and the rest is echoed per the rules
-    echo, live = _echo([B('thinking'), B('tool_use', id='t0'), B('fallback'), B('tool_use', id='t1')])
+    echo, live = _echo(cast(list[BetaContentBlock], [B('thinking'), B('tool_use', id='t0'), B('fallback'),
+                                                     B('tool_use', id='t1')]))
     assert [b.type for b in echo] == ['fallback', 'tool_use'] and [b.id for b in live if b.type == 'tool_use'] == ['t1']
     # every attempt is priced at its own model's rates
     its = [N(type='message', model='claude-fable-5-1', input_tokens=1000, output_tokens=0, cache_read_input_tokens=0,
              cache_creation_input_tokens=0), N(type='fallback_message', model='claude-opus-4-8', input_tokens=1000,
                                                 output_tokens=0, cache_read_input_tokens=0, cache_creation_input_tokens=0)]
-    n, _ = _usage('claude-fable-5-1', N(usage=U(input_tokens=1000, output_tokens=0, cache_read_input_tokens=0,
-                                               cache_creation_input_tokens=0, server_tool_use=None, iterations=its)))
+    n, _ = _usage('claude-fable-5-1', cast(BetaMessage, N(usage=U(
+        input_tokens=1000, output_tokens=0, cache_read_input_tokens=0, cache_creation_input_tokens=0,
+        server_tool_use=None, iterations=its))))
     assert abs(n['cost'] - (1000 * 10 + 1000 * 5) / 1e6) < 1e-12
     assert reason(overload).startswith('Claude is overloaded') and _retry(overload)
     print('PASS agent loop: pause, retry, cut-off tools, review skip, going on after a stop, fallback echo, pricing')

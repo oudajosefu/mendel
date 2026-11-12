@@ -6,20 +6,22 @@ import datetime
 import gzip
 import re
 import shutil
+from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
+from typing import Any, BinaryIO
 
-from .core import CHROMS, GENOMES, GFF, REF, RES, Genome, block_depth, lines, need, run
+from .core import CHROMS, GENOMES, GFF, REF, RES, Cmd, Genome, block_depth, lines, need, run
 
 CLINVAR = RES / 'clinvar' / 'clinvar.norm.vcf.gz'
 CLINVAR_COLS = 'INFO/CLNSIG,INFO/CLNREVSTAT,INFO/CLNDN,INFO/CLNSIGCONF,INFO/CLNVID,INFO/GENEINFO,INFO/CLNVC,INFO/ONC'
 LEN_CHR1 = {248956422: 'GRCh38', 249250621: 'GRCh37'}
 
 
-def slug(name):
+def slug(name: str) -> str:
     return re.sub(r'[^a-z0-9]+', '-', name.lower()).strip('-') or 'genome'
 
 
-def header(path, limit=50000):
+def header(path: str | Path, limit: int = 50000) -> list[str]:
     """Header lines of a (b)gzipped or plain VCF."""
     op = gzip.open if _is_gz(path) else open
     out = []
@@ -31,18 +33,18 @@ def header(path, limit=50000):
     return out
 
 
-def _is_gz(path):
+def _is_gz(path: str | Path) -> bool:
     with open(path, 'rb') as f:
         return f.read(2) == b'\x1f\x8b'
 
 
-def _is_bgzf(path):
+def _is_bgzf(path: str | Path) -> bool:
     with open(path, 'rb') as f:
         h = f.read(16)
     return h[:4] == b'\x1f\x8b\x08\x04' and h[12:14] == b'BC'
 
 
-def sniff(path):
+def sniff(path: str | Path) -> dict[str, Any]:
     """Classify a genomic file by content, never by trusting the name alone."""
     p = Path(path)
     name = p.name.lower()
@@ -67,7 +69,7 @@ def sniff(path):
             'samples': samples, 'caller': _caller(hdr)}
 
 
-def _caller(hdr):
+def _caller(hdr: list[str]) -> str | None:
     for ln in hdr:
         if ln.startswith('##bcftools_callVersion='):
             return 'bcftools call ' + ln.split('=', 1)[1].split('+')[0]
@@ -78,9 +80,9 @@ def _caller(hdr):
     return None
 
 
-def scan_folder(folder):
+def scan_folder(folder: str | Path) -> dict[str, Any]:
     """Find the usable files in a provider download folder (e.g. Sequencing.com)."""
-    found = {'small': None, 'sv': None, 'cnv': None, 'chip': None, 'fastq': []}
+    found: dict[str, Any] = {'small': None, 'sv': None, 'cnv': None, 'chip': None, 'fastq': []}
     for p in sorted(Path(folder).iterdir()):
         if p.name.startswith('.') or not p.is_file():
             continue
@@ -92,7 +94,7 @@ def scan_folder(folder):
     return found
 
 
-def _copy_vcf(src, dst, chr_prefix):
+def _copy_vcf(src: str | Path, dst: Path, chr_prefix: bool) -> None:
     """Read-only copy of src into dst as bgzipped VCF with Ensembl contig names, indexed."""
     if chr_prefix:
         ren = dst.with_suffix('.chrnames')
@@ -108,16 +110,18 @@ def _copy_vcf(src, dst, chr_prefix):
     run(['tabix', '-f', '-p', 'vcf', dst])
 
 
-def run_bgzip(fi, fo):
+def run_bgzip(fi: BinaryIO | gzip.GzipFile, fo: BinaryIO) -> None:
     import subprocess
     p = subprocess.Popen(['bgzip', '-c'], stdin=subprocess.PIPE, stdout=fo)
+    assert p.stdin  # stdin=PIPE
     shutil.copyfileobj(fi, p.stdin, 1 << 20)
     p.stdin.close()
     if p.wait():
         raise RuntimeError('bgzip failed')
 
 
-def import_genome(name, vcf, sv=None, cnv=None, chip=None, fastq=(), progress=print):
+def import_genome(name: str, vcf: str | Path, sv: str | None = None, cnv: str | None = None, chip: str | None = None,
+                  fastq: Iterable[str] = (), progress: Callable[[str], object] = print) -> Genome:
     """Create data/genomes/<id>/ from a person's files. Returns the Genome."""
     for t in ('bcftools', 'tabix', 'bgzip'):
         need(t)
@@ -145,7 +149,7 @@ def import_genome(name, vcf, sv=None, cnv=None, chip=None, fastq=(), progress=pr
     g.id, g.dir, g.meta = gid, d, meta
     g.save()
 
-    def step(msg):
+    def step(msg: str) -> None:
         g.meta['status'] = f'importing: {msg}'
         g.save()
         progress(f'[{name}] {msg}')
@@ -171,7 +175,7 @@ def import_genome(name, vcf, sv=None, cnv=None, chip=None, fastq=(), progress=pr
     return g
 
 
-def normalise(g):
+def normalise(g: Genome) -> None:
     """Alt-only, left-aligned, biallelic, consequence- and ClinVar-annotated variant file."""
     tmp = g.dir / 'csq.tmp.bcf'
     steps = [['bcftools', 'view', '-r', ','.join(CHROMS), '-i', 'GT="alt"', '-Ou', g.gvcf],
@@ -190,7 +194,7 @@ def normalise(g):
     g.meta['normalise'] = {'ref_mismatch_warnings': errs[1].count('REF_MISMATCH'), 'clinvar': CLINVAR.exists()}
 
 
-def pipeline(steps, workdir):
+def pipeline(steps: Sequence[Cmd], workdir: Path) -> list[str]:
     """Run commands connected by pipes; stderr goes to files so chatty tools cannot deadlock."""
     import subprocess
     import tempfile
@@ -217,7 +221,7 @@ def pipeline(steps, workdir):
     return out
 
 
-def infer_sex(g):
+def infer_sex(g: Genome) -> dict[str, Any]:
     """Sex from the data itself: X heterozygosity (or haploid coding) and Y calls."""
     het = hom = hap = 0
     for gt in lines(['bcftools', 'query', '-r', 'X:2781480-155701382', '-i', 'GT="alt" && FILTER="PASS"',
@@ -245,7 +249,7 @@ def infer_sex(g):
             'y_variant_calls': y, 'notes': notes}
 
 
-def qc(g):
+def qc(g: Genome) -> dict[str, Any]:
     """Variant counts, Ti/Tv, het/hom, and how much of the genome was confidently called."""
     s = {}
     for ln in lines(['bcftools', 'stats', '-s', '-', '-f', 'PASS', '-r', ','.join(CHROMS[:22]), g.variants]):
@@ -281,7 +285,7 @@ def qc(g):
     return s
 
 
-def nonN_lengths():
+def nonN_lengths() -> dict[str, int]:
     """Per-chromosome count of non-N reference bases (computed once, cached next to the FASTA)."""
     import json
     cache = REF.parent / 'nonN.json'
@@ -299,7 +303,7 @@ def nonN_lengths():
     return json.loads(cache.read_text())
 
 
-def import_folder(folder, name, progress=print):
+def import_folder(folder: str | Path, name: str, progress: Callable[[str], object] = print) -> Genome:
     """Import a provider folder (e.g. a Sequencing.com download) without modifying it."""
     f = scan_folder(folder)
     if not f['small']:

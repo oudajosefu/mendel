@@ -7,6 +7,9 @@ import bisect
 import gzip
 import itertools
 import math
+from collections.abc import Iterable, Iterator
+from pathlib import Path
+from typing import Any
 
 from . import core
 
@@ -20,7 +23,7 @@ DEGREES = [(0.354, 'identical twin or duplicate'), (0.177, 'first degree'), (0.0
            (0.0442, 'third degree'), (-1, 'unrelated')]
 
 
-def _union_sites(g, chrom):
+def _union_sites(g: core.Genome, chrom: str) -> set[int]:
     """PASS biallelic SNPs of one person on one chromosome, encoded pos*16+allele-code."""
     fmt = '%POS\t%REF\t%ALT\n'
     return {int(p) * 16 + CODES[(r, a)] for p, r, a in (ln.split('\t') for ln in core.lines(
@@ -28,7 +31,7 @@ def _union_sites(g, chrom):
         if (r, a) in CODES}
 
 
-def _person_calls(args):
+def _person_calls(args: tuple[Path, str, list[int]]) -> bytes:
     """Dosage (0/1/2, 9 = missing) of one person at the given sites, from the raw gVCF.
 
     Variant calls must PASS; reference blocks must be called 0/0 with depth >= MIN_DP.
@@ -63,7 +66,7 @@ def _person_calls(args):
     return bytes(out)
 
 
-def matrix(gs, chroms=None):
+def matrix(gs: list[core.Genome], chroms: Iterable[str] | None = None) -> Iterator[tuple[str, int, list[int | None]]]:
     """Cached genotype matrix over the union of everyone's PASS SNPs: yields (chrom, pos, [dosage|None])."""
     ids = ','.join(g.id for g in gs)
     stamp = MATRIX.with_suffix('.ids')
@@ -91,11 +94,11 @@ def matrix(gs, chroms=None):
                 yield c, int(p), [None if x == '9' else int(x) for x in d]
 
 
-def _calls(gs, chroms=None):
+def _calls(gs: list[core.Genome], chroms: Iterable[str] | None = None) -> Iterator[tuple[str, int, list[int | None]]]:
     yield from matrix(gs, chroms)
 
 
-def kinship(gs):
+def kinship(gs: list[core.Genome]) -> list[dict[str, Any]]:
     """Pairwise KING-robust kinship, IBS0 and relationship class on autosomes."""
     n = len(gs)
     pairs = list(itertools.combinations(range(n), 2))
@@ -117,7 +120,7 @@ def kinship(gs):
                 hethet[p] += 1
             elif abs(a - b) == 2:
                 ibs0[p] += 1
-    rows = []
+    rows: list[dict[str, Any]] = []
     for i, j in pairs:
         p = (i, j)
         phi = (hethet[p] - 2 * ibs0[p]) / max(1, sum(het[p]))
@@ -135,7 +138,7 @@ def kinship(gs):
     return rows
 
 
-def trios(gs, rows):
+def trios(gs: list[core.Genome], rows: list[dict[str, Any]]) -> list[tuple[str, str, str]]:
     """(child, father, mother) triples implied by the parent-child pairs and sexes."""
     po = {}
     for r in rows:
@@ -156,14 +159,14 @@ def trios(gs, rows):
     return out
 
 
-def mendel(gs, trio):
+def mendel(gs: list[core.Genome], trio: tuple[str, str, str]) -> dict[str, Any]:
     """Mendelian consistency of a trio on autosomal SNPs (a data-quality check)."""
     ix = {g.id: i for i, g in enumerate(gs)}
     c, f, m = (ix[x] for x in trio)
     n = err = 0
     for chrom, pos, d in _calls(gs, core.AUTOSOMES):
         kc, kf, km = d[c], d[f], d[m]
-        if None in (kc, kf, km):
+        if kc is None or kf is None or km is None:
             continue
         n += 1
         possible = {a + b for a in _alleles(kf) for b in _alleles(km)}
@@ -172,11 +175,12 @@ def mendel(gs, trio):
             'error_rate': round(err / max(1, n), 5)}
 
 
-def _alleles(dosage):
+def _alleles(dosage: int) -> tuple[int, ...]:
     return {0: (0,), 1: (0, 1), 2: (1,)}[dosage]
 
 
-def inheritance(gs, trio_a, trio_b, err=0.03, rate=3e-8, min_len=1_000_000):
+def inheritance(gs: list[core.Genome], trio_a: tuple[str, str, str], trio_b: tuple[str, str, str], err: float = 0.03,
+                rate: float = 3e-8, min_len: int = 1_000_000) -> dict[str, dict[str, Any]]:
     """Where two full siblings inherited the same paternal / maternal chromosome copy.
 
     At sites where exactly one parent is heterozygous, each child's allele from that parent is known,
@@ -190,7 +194,7 @@ def inheritance(gs, trio_a, trio_b, err=0.03, rate=3e-8, min_len=1_000_000):
     track = {'paternal': {}, 'maternal': {}}
     for chrom, pos, d in _calls(gs, core.AUTOSOMES):
         kf, km, k1, k2 = d[f], d[m], d[c1], d[c2]
-        if None in (kf, km, k1, k2) or 'lowmap_segdup' in core.difficult(chrom, pos):
+        if kf is None or km is None or k1 is None or k2 is None or 'lowmap_segdup' in core.difficult(chrom, pos):
             continue  # paralogous regions (mostly pericentromeric) produce false switches
         for side, het_p, hom_p in (('paternal', kf, km), ('maternal', km, kf)):
             if het_p == 1 and hom_p in (0, 2):
@@ -213,7 +217,7 @@ def inheritance(gs, trio_a, trio_b, err=0.03, rate=3e-8, min_len=1_000_000):
     return out
 
 
-def _viterbi(chrom, pts, err, rate):
+def _viterbi(chrom: str, pts: list[tuple[int, bool]], err: float, rate: float) -> list[dict[str, Any]]:
     """Most likely shared/not-shared path; returns segments."""
     le, lk = math.log(err), math.log(1 - err)
     score = [0.0, 0.0]  # state 1 = shared, 0 = not shared
@@ -243,7 +247,7 @@ def _viterbi(chrom, pts, err, rate):
     return segs
 
 
-def _merge_short(segs, min_len, min_sites=150):
+def _merge_short(segs: list[dict[str, Any]], min_len: int, min_sites: int = 150) -> list[dict[str, Any]]:
     """Absorb weak segments into their neighbours: shorter than min_len (crossover interference makes
     them implausible) or backed by fewer than min_sites informative sites (e.g. near centromeres, or
     where the transmitting parent is homozygous)."""
@@ -269,7 +273,7 @@ def _merge_short(segs, min_len, min_sites=150):
     return segs
 
 
-def run_family(gs):
+def run_family(gs: list[core.Genome]) -> dict[str, Any]:
     rows = kinship(gs)
     ts = trios(gs, rows)
     out = {'genomes': [{'id': g.id, 'name': g.name, 'sex': g.sex} for g in gs], 'pairs': rows,

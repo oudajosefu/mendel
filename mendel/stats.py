@@ -12,6 +12,8 @@ import itertools
 import math
 import random
 import statistics
+from collections.abc import Callable, Sequence
+from typing import Any
 
 ND = statistics.NormalDist()
 ALTERNATIVES = ('two-sided', 'greater', 'less')
@@ -23,11 +25,11 @@ Z95 = ND.inv_cdf(0.975)
 
 # ---------------------------------------------------------------- distributions
 
-def _fix(v):
+def _fix(v: float) -> float:
     return v if abs(v) > 1e-300 else 1e-300
 
 
-def gamma_pq(a, x):
+def gamma_pq(a: float, x: float) -> tuple[float, float]:
     """(P, Q): the regularised lower and upper incomplete gamma functions at (a, x)."""
     if x <= 0:
         return 0.0, 1.0
@@ -56,7 +58,7 @@ def gamma_pq(a, x):
     return 1 - q, q
 
 
-def _betacf(a, b, x):
+def _betacf(a: float, b: float, x: float) -> float:
     qab, qap, qam = a + b, a + 1, a - 1
     c, d = 1.0, 1 / _fix(1 - qab * x / qap)
     h = d
@@ -73,7 +75,7 @@ def _betacf(a, b, x):
     return h
 
 
-def betainc(a, b, x):
+def betainc(a: float, b: float, x: float) -> float:
     """The regularised incomplete beta function I_x(a, b)."""
     if x <= 0 or x >= 1:
         return float(x >= 1)
@@ -83,17 +85,17 @@ def betainc(a, b, x):
     return 1 - front * _betacf(b, a, 1 - x) / b
 
 
-def t_two_tailed(t, df):
+def t_two_tailed(t: float, df: float) -> float:
     """P(|T| >= |t|) for Student's t with df degrees of freedom."""
     return 0.0 if math.isinf(t) else betainc(df / 2, 0.5, df / (df + t * t))
 
 
-def t_cdf(t, df):
+def t_cdf(t: float, df: float) -> float:
     tail = t_two_tailed(t, df) / 2
     return 1 - tail if t > 0 else tail
 
 
-def _invert(cdf, q, lo, hi):
+def _invert(cdf: Callable[[float], float], q: float, lo: float, hi: float) -> float:
     """x with cdf(x) = q, by bisection (cdf increasing on [lo, hi])."""
     for _ in range(300):
         mid = (lo + hi) / 2
@@ -103,34 +105,34 @@ def _invert(cdf, q, lo, hi):
     return (lo + hi) / 2
 
 
-def t_ppf(q, df):
+def t_ppf(q: float, df: float) -> float:
     return _invert(lambda t: t_cdf(t, df), q, -1e4, 1e4)
 
 
-def chi2_sf(x, df):
+def chi2_sf(x: float, df: float) -> float:
     return gamma_pq(df / 2, x / 2)[1]
 
 
-def chi2_ppf(q, df):
+def chi2_ppf(q: float, df: float) -> float:
     return _invert(lambda x: gamma_pq(df / 2, x / 2)[0], q, 0.0, df + 100 * math.sqrt(df) + 100)
 
 
-def _logcomb(n, k):
+def _logcomb(n: int, k: int) -> float:
     return math.lgamma(n + 1) - math.lgamma(k + 1) - math.lgamma(n - k + 1)
 
 
-def _binom_pmf(k, n, p):
+def _binom_pmf(k: int, n: int, p: float) -> float:
     return math.exp(_logcomb(n, k) + k * math.log(p) + (n - k) * math.log1p(-p))
 
 
-def _wilson(k, n):
+def _wilson(k: int, n: int) -> tuple[float, float]:
     """95% Wilson score interval of a proportion."""
     p, z2 = k / n, Z95 ** 2
     mid, half = (p + z2 / (2 * n)) / (1 + z2 / n), Z95 * math.sqrt(p * (1 - p) / n + z2 / (4 * n * n)) / (1 + z2 / n)
     return max(0.0, mid - half), min(1.0, mid + half)
 
 
-def _ranks(v):
+def _ranks(v: Sequence[float]) -> list[float]:
     """Mid-ranks (1-based): tied values share their average rank."""
     order, r, i = sorted(range(len(v)), key=v.__getitem__), [0.0] * len(v), 0
     while i < len(v):
@@ -143,7 +145,7 @@ def _ranks(v):
     return r
 
 
-def bh(ps):
+def bh(ps: Sequence[float]) -> list[float]:
     """Benjamini-Hochberg adjusted p-values (q-values), in the order given."""
     m, q, prev = len(ps), [0.0] * len(ps), 1.0
     for rank, i in sorted(enumerate(sorted(range(m), key=ps.__getitem__), 1), reverse=True):
@@ -154,33 +156,33 @@ def bh(ps):
 
 # ---------------------------------------------------------------- inputs and outputs
 
-def _count(x, name):
+def _count(x: float, name: str) -> int:
     if isinstance(x, bool) or not isinstance(x, (int, float)) or x < 0 or x != int(x):
         raise ValueError(f'{name} must be whole numbers of 0 or more')
     return int(x)
 
 
-def _nums(v, name, least):
+def _nums(v: list[float], name: str, least: int) -> list[float]:
     if not isinstance(v, list) or len(v) < least or not all(isinstance(x, (int, float)) and not isinstance(x, bool)
                                                             and math.isfinite(x) for x in v):
         raise ValueError(f'{name} must be a list of at least {least} numbers')
     return [float(x) for x in v]
 
 
-def _labels(labels, n, default):
+def _labels(labels: list[str] | None, n: int, default: Callable[[int], str]) -> list[str]:
     out = [str(x)[:40] for x in (labels or [])][:n]
     return out + [default(i) for i in range(len(out), n)]
 
 
-def _g(x, digits=4):
+def _g(x: float, digits: int = 4) -> float:
     return float(f'{x:.{digits}g}') if isinstance(x, float) and math.isfinite(x) else x
 
 
-def _p(alternative, greater, less, two):
+def _p(alternative: str, greater: float, less: float, two: float) -> float:
     return min(1.0, {'two-sided': two, 'greater': greater, 'less': less}[alternative])
 
 
-def _reading(p, alternative):
+def _reading(p: float, alternative: str) -> str:
     """A p-value in words, the reading the model is asked to keep."""
     how = {'two-sided': 'at least this far from H0, in either direction,', 'greater': 'at least this high',
            'less': 'at least this low'}[alternative]
@@ -190,11 +192,12 @@ def _reading(p, alternative):
             'prove H1, and a large one does not prove H0.')
 
 
-def _pv(p):
+def _pv(p: float) -> str:
     return f'p = {p:.2g}' if p >= 1e-4 else f'p = {p:.1e}'
 
 
-def _pmf_figure(title, x_label, pm, k, extreme, caption):
+def _pmf_figure(title: str, x_label: str, pm: list[float], k: int, extreme: Callable[[int], bool],
+                caption: str) -> dict[str, Any]:
     """A count's distribution under H0, the outcomes as or more extreme than the observed one highlighted: bars when
     few outcomes have visible probability, else a curve."""
     top = max(pm)
@@ -215,7 +218,7 @@ def _pmf_figure(title, x_label, pm, k, extreme, caption):
             'refs': [{'axis': 'x', 'value': k, 'label': f'observed {k:,}'}]}
 
 
-def normal_figure(title, z, alternative, x_label, caption):
+def normal_figure(title: str, z: float, alternative: str, x_label: str, caption: str) -> dict[str, Any]:
     """The standard normal curve under H0, the area as or more extreme than the observed z shaded."""
     a = max(4.0, min(10.0, abs(z) + 0.75))
     xs = [round(-a + i * a / 100, 4) for i in range(201)]
@@ -229,7 +232,8 @@ def normal_figure(title, z, alternative, x_label, caption):
 
 # ---------------------------------------------------------------- tests
 
-def binomial(successes, trials, p0=0.5, alternative='two-sided', x_label=None):
+def binomial(successes: int, trials: int, p0: float = 0.5, alternative: str = 'two-sided',
+             x_label: str | None = None) -> dict[str, Any]:
     """Exact binomial test of k successes in n trials against probability p0."""
     k, n = _count(successes, 'successes'), _count(trials, 'trials')
     if not 0 < n <= 100_000 or k > n or not 0 < p0 < 1:
@@ -247,7 +251,8 @@ def binomial(successes, trials, p0=0.5, alternative='two-sided', x_label=None):
                                   x_label or f'Successes out of {n}', pm, k, extreme, summary)}
 
 
-def poisson(observed, expected, alternative='two-sided', x_label=None):
+def poisson(observed: int, expected: float, alternative: str = 'two-sided',
+            x_label: str | None = None) -> dict[str, Any]:
     """Exact Poisson test of an observed count against its expected number."""
     k, lam = _count(observed, 'observed'), float(expected)
     if not 0 < lam <= 1e5 or k > 1e5:
@@ -269,7 +274,8 @@ def poisson(observed, expected, alternative='two-sided', x_label=None):
                                   x_label or 'Count', pm, k, extreme, summary)}
 
 
-def chi_square(counts, expected_proportions=None, labels=None, x_label=None):
+def chi_square(counts: list[int], expected_proportions: list[float] | None = None, labels: list[str] | None = None,
+               x_label: str | None = None) -> dict[str, Any]:
     """Chi-square goodness of fit of counts against expected proportions (equal if not given)."""
     o = [_count(x, 'counts') for x in counts] if isinstance(counts, list) else []
     props = expected_proportions or [1] * len(o)
@@ -295,7 +301,7 @@ def chi_square(counts, expected_proportions=None, labels=None, x_label=None):
                                   {'name': 'Expected if H0 is true', 'points': [{'x': a, 'y': _g(c)} for a, c in zip(names, e)]}]}}
 
 
-def fisher_exact(table, labels=None, alternative='two-sided'):
+def fisher_exact(table: list[int], labels: list[str] | None = None, alternative: str = 'two-sided') -> dict[str, Any]:
     """Fisher's exact test of a 2x2 table [a, b, c, d] = [[a, b], [c, d]] (rows: groups; columns: outcome yes / no)."""
     if not isinstance(table, list) or len(table) != 4:
         raise ValueError('table must be four counts [a, b, c, d]: row 1 = group 1 (yes, no), row 2 = group 2 (yes, no)')
@@ -326,7 +332,8 @@ def fisher_exact(table, labels=None, alternative='two-sided'):
                            {'x': g2, 'y': _g(c / r2), 'lo': _g(w2[0]), 'hi': _g(w2[1]), 'label': f'{c} of {r2}'}]}]}}
 
 
-def z(value, mean=0, sd=1, alternative='two-sided', x_label=None):
+def z(value: float, mean: float = 0, sd: float = 1, alternative: str = 'two-sided',
+      x_label: str | None = None) -> dict[str, Any]:
     """z test of one value against a normal reference distribution (mean, sd)."""
     if not all(isinstance(x, (int, float)) and math.isfinite(x) for x in (value, mean, sd)) or sd <= 0:
         raise ValueError('needs a finite value and mean and sd > 0')
@@ -340,14 +347,15 @@ def z(value, mean=0, sd=1, alternative='two-sided', x_label=None):
                                     x_label or 'Standard deviations from the reference mean (z)', summary)}
 
 
-def _group(name, v):
+def _group(name: str, v: list[float]) -> dict[str, Any]:
     m, n = statistics.fmean(v), len(v)
     half = t_ppf(0.975, n - 1) * statistics.stdev(v) / math.sqrt(n) if n > 1 else 0.0
     return {'name': name, 'points': [{'y': x} for x in v], 'center': _g(m), 'lo': _g(m - half), 'hi': _g(m + half),
             'center_label': 'mean (95% CI)'}
 
 
-def t_test(x, y=None, mean=0, labels=None, alternative='two-sided', y_label=None):
+def t_test(x: list[float], y: list[float] | None = None, mean: float = 0, labels: list[str] | None = None,
+           alternative: str = 'two-sided', y_label: str | None = None) -> dict[str, Any]:
     """Welch's two-sample t test of x against y, or a one-sample t test of x against mean."""
     x = _nums(x, 'x', 2)
     names = _labels(labels, 2, lambda i: ['x', 'y'][i])
@@ -381,7 +389,8 @@ def t_test(x, y=None, mean=0, labels=None, alternative='two-sided', y_label=None
                        'y_label': y_label or '', 'series': groups, 'refs': refs}}
 
 
-def mann_whitney(x, y, labels=None, alternative='two-sided', y_label=None):
+def mann_whitney(x: list[float], y: list[float], labels: list[str] | None = None, alternative: str = 'two-sided',
+                 y_label: str | None = None) -> dict[str, Any]:
     """Mann-Whitney U (Wilcoxon rank-sum) test: exact by enumerating every relabelling of small samples."""
     x, y = _nums(x, 'x', 1), _nums(y, 'y', 1)
     n1, n2 = len(x), len(y)
@@ -410,7 +419,9 @@ def mann_whitney(x, y, labels=None, alternative='two-sided', y_label=None):
                        'y_label': y_label or '', 'series': groups}}
 
 
-def correlation(x, y, method='pearson', labels=None, alternative='two-sided', x_label=None, y_label=None):
+def correlation(x: list[float], y: list[float], method: str = 'pearson', labels: list[str] | None = None,
+                alternative: str = 'two-sided', x_label: str | None = None,
+                y_label: str | None = None) -> dict[str, Any]:
     """Pearson or Spearman correlation of paired values, tested with the t approximation."""
     x, y = _nums(x, 'x', 3), _nums(y, 'y', 3)
     if len(x) != len(y) or method not in ('pearson', 'spearman'):
@@ -442,14 +453,14 @@ def correlation(x, y, method='pearson', labels=None, alternative='two-sided', x_
                                {'x': v, 'y': _g(intercept + slope * v)} for v in xs]}]}}
 
 
-def adjust_p(p_values, labels=None):
+def adjust_p(p_values: list[float], labels: list[str] | None = None) -> dict[str, Any]:
     """Benjamini-Hochberg and Bonferroni adjustment of every p-value from one question's tests."""
     ps = _nums(p_values, 'p_values', 1)
     if not all(0 <= p <= 1 for p in ps):
         raise ValueError('p-values lie between 0 and 1')
     m, q = len(ps), bh(ps)
     names = _labels(labels, m, lambda i: f'test {i + 1}')
-    rows = [{'label': a, 'p': _g(p, 3), 'bh_q': _g(b, 3), 'bonferroni': _g(min(1.0, p * m), 3)} for a, p, b in zip(names, ps, q)]
+    rows: list[dict[str, Any]] = [{'label': a, 'p': _g(p, 3), 'bh_q': _g(b, 3), 'bonferroni': _g(min(1.0, p * m), 3)} for a, p, b in zip(names, ps, q)]
     sig = [r['label'] for r in rows if r['bh_q'] < 0.05]
     summary = (f'{len(sig)} of {m} test{"s" * (m > 1)} stay below 0.05 after the Benjamini-Hochberg correction'
                + (f' ({", ".join(sig)})' if sig else '') + f'; {sum(r["bonferroni"] < 0.05 for r in rows)} after Bonferroni.')
@@ -468,7 +479,7 @@ def adjust_p(p_values, labels=None):
 TESTS = {f.__name__: f for f in (binomial, poisson, chi_square, fisher_exact, z, t_test, mann_whitney, correlation, adjust_p)}
 
 
-def run(test, args):
+def run(test: str, args: dict[str, Any]) -> dict[str, Any]:
     """One test with the model's arguments; ValueError (or TypeError) with what to fix."""
     fn = TESTS.get(test)
     if fn is None:
@@ -488,7 +499,8 @@ def run(test, args):
 KINDS = {'bar': ('bar', None), 'line': ('xy', 'line'), 'scatter': ('xy', 'points'), 'forest': ('forest', None)}
 
 
-def ai_figure(kind, title, caption, series, x_label='', y_label='', reference=None, log_scale=False):
+def ai_figure(kind: str, title: str, caption: str, series: list[dict[str, Any]], x_label: str = '', y_label: str = '',
+              reference: float | None = None, log_scale: bool = False) -> dict[str, Any]:
     """A chart the model draws from its look-ups, checked and put in the page's figure format."""
     if kind not in KINDS or not isinstance(series, list) or not 0 < len(series) <= 6:
         raise ValueError(f'kind is one of {", ".join(KINDS)}, with 1-6 series')

@@ -39,14 +39,18 @@ import json
 import math
 import os
 import re
+import sqlite3
 import tempfile
 import time
 import xml.etree.ElementTree as ET
 import zipfile
+from collections.abc import Collection, Iterable, Sequence
+from pathlib import Path
+from typing import Any
 from urllib.parse import quote
 
 from . import core, kb, variants
-from .server import route
+from .server import Handler, route
 
 SRC = core.RES / 'kbsrc'
 GWAS_ZIP = 'gwas-catalog-associations_ontology-annotated-full.zip'
@@ -146,7 +150,7 @@ LIMITS = {
 
 # ---------------------------------------------------------------- knowledge base
 
-def kb_step(db):
+def kb_step(db: sqlite3.Connection) -> None:
     """Build the explorer_* tables from Mondo, GenCC, ClinVar, MedlinePlus Genetics, NCBI Gene and the GWAS Catalog."""
     f = {k: kb.fetch(url, path) for k, (url, path) in FILES.items()}
     mondo = _Mondo(f['mondo'])
@@ -170,7 +174,8 @@ def kb_step(db):
 class _Mondo:
     """mondo.obo: human disease terms with synonyms, cross-references, is_a ancestry and lookups by id or name."""
 
-    def __init__(self, path):
+    def __init__(self, path: str | Path) -> None:
+        t: dict[str, Any] | None
         self.terms, self.version, t = {}, None, None
         with open(path, encoding='utf-8') as fh:
             for ln in fh:
@@ -216,7 +221,7 @@ class _Mondo:
             for p in t['is_a']:
                 self.children.setdefault(p, []).append(i)
 
-    def ancestors(self, i):
+    def ancestors(self, i: str) -> set[str]:
         a = self._anc.get(i)
         if a is None:
             self._anc[i] = a = set()  # set before recursing: guards against cycles
@@ -224,7 +229,7 @@ class _Mondo:
                 a |= {p} | self.ancestors(p)
         return a
 
-    def resolve(self, i):
+    def resolve(self, i: str) -> str | None:
         """Current human MONDO id for i (following replaced_by), else None."""
         for _ in range(5):
             t = self.terms.get(i)
@@ -235,7 +240,7 @@ class _Mondo:
             i = t.get('replaced_by')
         return None
 
-    def find(self, keys, name=None):
+    def find(self, keys: list[str], name: str | None = None) -> str | None:
         """One MONDO id for external ids like 'OMIM:219700' or 'UMLS:C0010674' (equivalence xrefs first), else by
         exact name or EXACT synonym; None when absent or ambiguous."""
         for idx in (self.eq, self.other):
@@ -246,7 +251,7 @@ class _Mondo:
         ids = set(self.names.get((name or '').lower(), ()))
         return ids.pop() if len(ids) == 1 else None
 
-    def match(self, keys, name):
+    def match(self, keys: list[str], name: str | None) -> tuple[str | None, bool]:
         """(MONDO id, by name) for a MedlinePlus condition, which often groups subtypes under one name: the term with
         that exact name or EXACT synonym, else the one term its ids map to or that is an ancestor of all of them."""
         ids = set(self.names.get((name or '').lower(), ()))
@@ -262,16 +267,16 @@ class _Mondo:
         top = [c for c in cands if all(c == o or c in self.ancestors(o) for o in cands)]
         return (top[0] if len(top) == 1 else None), False
 
-    def equivalents(self, i, prefix):
+    def equivalents(self, i: str, prefix: str) -> list[str]:
         return [x for x, eq in self.terms.get(i, {}).get('xref', ()) if eq and x.startswith(prefix + ':')]
 
-    def sensitive(self, i):
+    def sensitive(self, i: str) -> bool:
         return i in SENSITIVE or bool(self.ancestors(i) & SENSITIVE)
 
 
-def _cond(conds, mondo, cid, name=None):
+def _cond(conds: dict[str, dict[str, Any]], mondo: _Mondo, cid: str, name: str | None = None) -> dict[str, Any]:
     """Get or create a condition record, seeded with Mondo's name, synonyms, equivalent ids and definition."""
-    c = conds.get(cid)
+    c: dict[str, Any] | None = conds.get(cid)
     if c is None:
         t = mondo.terms.get(cid, {})
         c = conds[cid] = {'name': (None if t.get('obsolete') else t.get('name')) or name,
@@ -286,17 +291,17 @@ def _cond(conds, mondo, cid, name=None):
     return c
 
 
-def _xref(c, x):
+def _xref(c: dict[str, Any], x: str) -> None:
     p = x.split(':')[0]
     if x not in c['xrefs'].get(p, ()):
         c['xrefs'].setdefault(p, []).append(x)
 
 
-def _link(links, symbol, cid):
+def _link(links: dict[tuple[str, str], dict[str, Any]], symbol: str, cid: str) -> dict[str, Any]:
     return links.setdefault((symbol, cid), {'gencc': [], 'clinvar': False, 'medlineplus': False})
 
 
-def _rank(link):
+def _rank(link: dict[str, Any]) -> int:
     """Strongest GenCC class (0 = Definitive) when GenCC assessed the pair, else CURATED for a causal ClinVar or a
     MedlinePlus link. GenCC's ungraded 'Supportive' (Orphanet) counts as established when ClinVar or MedlinePlus agree
     (e.g. BRCA1 and hereditary breast-ovarian cancer); graded Limited/Disputed/Refuted classes are kept."""
@@ -307,7 +312,8 @@ def _rank(link):
     return CURATED if r == RANK['Supportive'] and curated else r
 
 
-def _gencc(path, mondo, conds, links):
+def _gencc(path: Path, mondo: _Mondo, conds: dict[str, dict[str, Any]],
+           links: dict[tuple[str, str], dict[str, Any]]) -> None:
     """GenCC submissions: one classification per submitter, gene and MONDO disease."""
     csv.field_size_limit(1 << 24)
     with open(path, newline='', encoding='utf-8') as fh:
@@ -319,7 +325,8 @@ def _gencc(path, mondo, conds, links):
                  'moi': r['moi_title'], 'date': r['submitted_as_date'][:10]})
 
 
-def _clinvar_links(path, mondo, conds, links):
+def _clinvar_links(path: Path, mondo: _Mondo, conds: dict[str, dict[str, Any]],
+                   links: dict[tuple[str, str], dict[str, Any]]) -> None:
     """ClinVar gene_condition_source_id: gene -> MedGen concept (AssociatedGenes only; RelatedGenes are merely
     inside a deleted or duplicated region)."""
     with open(path, encoding='utf-8') as fh:
@@ -338,12 +345,13 @@ def _clinvar_links(path, mondo, conds, links):
             l['clinvar'] = True if not WEAK_RX.search(name) else l['clinvar'] or 'weak'
 
 
-def _paras(el):
+def _paras(el: ET.Element) -> str:
     """MedlinePlus <html:p> paragraphs -> plain text."""
     return '\n\n'.join(' '.join(''.join(p.itertext()).split()) for p in el.iter('{http://www.w3.org/1999/xhtml}p'))
 
 
-def _medlineplus(path, mondo, conds, links):
+def _medlineplus(path: Path, mondo: _Mondo, conds: dict[str, dict[str, Any]],
+                 links: dict[tuple[str, str], dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """MedlinePlus Genetics: plain-language condition summaries (mapped to MONDO by exact name, else by MedGen/OMIM ids
     when they agree; ambiguous ones stay MEDLINEPLUS:<slug>), inheritance and related genes; returns gene summaries
     {symbol: {summary, url, reviewed}}."""
@@ -381,24 +389,25 @@ def _medlineplus(path, mondo, conds, links):
     return genes
 
 
-def _moi(memo):
+def _moi(memo: str | None) -> str:
     """MedlinePlus inheritance memo, e.g. 'Autosomal dominant+New variant' -> 'Autosomal dominant (new variant)'."""
     a, _, b = (memo or '').partition('+')
     a = a[:1].upper() + a[1:]
     return f'{a} ({b[:1].lower() + b[1:]})' if b else a
 
 
-def _num(x):
+def _num(x: str) -> float | None:
     try:
         return float(x)
     except ValueError:
         return None
 
 
-def _gwas(db, path, mondo):
+def _gwas(db: sqlite3.Connection, path: Path, mondo: _Mondo) -> dict[str, dict[str, Any]]:
     """explorer_gwas(+_studies, _traits): GWAS Catalog associations with p < 5e-8 at one valid GRCh38 position, with
     the reference base at each site. Returns {trait id: {'label', 'reported': Counter, 'n', 'studies'}}."""
-    studies, rows, labels = {}, {}, {}
+    studies, labels = {}, {}
+    rows: dict[tuple[int, str, int, str, float], list[Any]] = {}
     with zipfile.ZipFile(path) as z, z.open(z.infolist()[0]) as fb:
         r = csv.reader(io.TextIOWrapper(fb, encoding='utf-8', newline=''), delimiter='\t')
         ix = {c: i for i, c in enumerate(next(r))}
@@ -465,7 +474,7 @@ def _gwas(db, path, mondo):
     return traits
 
 
-def _ref_bases(sites):
+def _ref_bases(sites: Iterable[tuple[str, int]]) -> dict[tuple[str, int], str]:
     """Reference base at each (chrom, pos), in one samtools call."""
     with tempfile.NamedTemporaryFile('w', suffix='.txt', delete=False) as t:
         for c, p in sorted(sites, key=lambda s: (core.CHROMS.index(s[0]), s[1])):
@@ -483,7 +492,8 @@ def _ref_bases(sites):
     return out
 
 
-def _conditions(db, mondo, conds, links, traits):
+def _conditions(db: sqlite3.Connection, mondo: _Mondo, conds: dict[str, dict[str, Any]],
+                links: dict[tuple[str, str], dict[str, Any]], traits: dict[str, dict[str, Any]]) -> None:
     """explorer_conditions, and explorer_gene_condition with the strongest GenCC class, MOI, every submission and
     whether ClinVar and MedlinePlus link the pair."""
     moi, assessed = {}, {cid for (_, cid), l in links.items() if _rank(l) <= 2}
@@ -517,7 +527,7 @@ def _conditions(db, mondo, conds, links, traits):
     db.executemany('INSERT INTO explorer_conditions VALUES (?,?,?,?,?,?,?,?,?,?,?)', rows)
     out = []
     for (sym, cid), l in links.items():
-        best = min((s['classification'] for s in l['gencc'] if s['classification'] in RANK), key=RANK.get, default=None)
+        best = min((s['classification'] for s in l['gencc'] if s['classification'] in RANK), key=RANK.__getitem__, default=None)
         mois = [m for m, _ in collections.Counter(s['moi'] for s in l['gencc'] if s['moi'] != 'Unknown').most_common()]
         out.append((sym, cid, best, l['rank'], ', '.join(mois or conds[cid]['inheritance']), json.dumps(l['gencc']),
                     {True: 1, 'weak': 2}.get(l['clinvar'], 0), int(l['medlineplus'])))
@@ -528,7 +538,8 @@ def _conditions(db, mondo, conds, links, traits):
     db.commit()
 
 
-def _genes(db, f, mp_genes, links, conds):
+def _genes(db: sqlite3.Connection, f: dict[str, Path], mp_genes: dict[str, dict[str, Any]],
+           links: dict[tuple[str, str], dict[str, Any]], conds: dict[str, dict[str, Any]]) -> None:
     """explorer_gene_info: NCBI names and aliases, and a plain-language summary (MedlinePlus Genetics, else the NCBI
     RefSeq/Alliance summary; OMIM-sourced summaries are skipped) for every named gene in the genes table."""
     ncbi, by_ens, by_sym = {}, {}, {}
@@ -573,7 +584,7 @@ def _genes(db, f, mp_genes, links, conds):
     db.commit()
 
 
-def _rsids(db):
+def _rsids(db: sqlite3.Connection) -> None:
     """explorer_clinvar_rs: dbSNP ids of the records in the kb clinvar table, with their normalised position."""
     vids = {v for (v,) in db.execute('SELECT vid FROM clinvar')}
     rows = {}
@@ -591,7 +602,7 @@ def _rsids(db):
     db.commit()
 
 
-def _index(db, traits):
+def _index(db: sqlite3.Connection, traits: dict[str, dict[str, Any]]) -> None:
     """explorer_search (FTS5): conditions (name, synonyms), genes (symbol, name, aliases, linked conditions, summary
     opening) and GWAS traits (ontology label, reported trait names)."""
     db.executescript('''
@@ -613,7 +624,7 @@ def _index(db, traits):
     db.commit()
 
 
-def _opening(text, n=300):
+def _opening(text: str | None, n: int = 300) -> str:
     """First sentences of a summary, about n characters."""
     if not text:
         return ''
@@ -622,11 +633,11 @@ def _opening(text, n=300):
     return text if cut < 0 else text[:cut + 1]
 
 
-def _sources(db, f, mondo):
+def _sources(db: sqlite3.Connection, f: dict[str, Path], mondo: _Mondo) -> None:
     """explorer_sources: name, version, licence and url of every source, shown with each result."""
     day = lambda p: time.strftime('%Y-%m-%d', time.localtime(p.stat().st_mtime))  # noqa: E731
     with zipfile.ZipFile(f['gwas']) as z:
-        gwas = '%04d-%02d-%02d' % z.infolist()[0].date_time[:3]
+        gwas = '{:04d}-{:02d}-{:02d}'.format(*z.infolist()[0].date_time[:3])
     clinvar = next((h.split('=', 1)[1] for h in core.run(['bcftools', 'view', '-h', CLINVAR_VCF]).splitlines()
                     if h.startswith('##fileDate=')), None)
     version = {k: day(f[k]) for k in SOURCES} | {'mondo': mondo.version, 'gwas': gwas}
@@ -644,7 +655,7 @@ def _sources(db, f, mondo):
 
 # ---------------------------------------------------------------- search
 
-def search(q, limit=40):
+def search(q: str, limit: int = 40) -> list[dict[str, Any]]:
     """Ranked hits: exact gene symbol, rsID, region and ontology-id matches first, then exact condition/trait names and
     synonyms, gene aliases, and full text (FTS5 bm25, weighted toward curated and well-studied entries) together with
     the genes linked to the best-matching conditions."""
@@ -701,7 +712,8 @@ def search(q, limit=40):
     return (hits + [h for t, h in ranked if not t] + aliases + [h for t, h in ranked if t])[:limit]
 
 
-def _linked_genes(db, cand, seen, top=12, n=8):
+def _linked_genes(db: sqlite3.Connection, cand: dict[tuple[str, str], tuple[bool, float, dict[str, Any]]],
+                  seen: set[tuple[str, str]], top: int = 12, n: int = 8) -> None:
     """Add the genes with established links to the best-matching conditions (supportive-only links when a condition
     has nothing better), ranked by how strongly and how often they are linked, placed right after the conditions."""
     best = sorted((v for k, v in cand.items() if k[0] == 'condition'), key=lambda x: x[:2])[:top]
@@ -715,7 +727,7 @@ def _linked_genes(db, cand, seen, top=12, n=8):
     for r in rows:
         if r['rank'] > CURATED and r['condition'] in strong:
             continue
-        score[r['symbol']] += weight[r['rank']]
+        score[r['symbol']] += weight[r['rank']]  # ty: ignore[invalid-assignment]  # float weights: most_common only orders them
         tier, s, label = names[r['condition']]
         if r['symbol'] not in why or (tier, s) < why[r['symbol']][:2]:
             why[r['symbol']] = (tier, s, f"{r['gencc'] or 'Curated'} link to {label}")
@@ -729,12 +741,12 @@ def _linked_genes(db, cand, seen, top=12, n=8):
             cand[('gene', sym)] = new
 
 
-def _in(db, sql, keys):
+def _in(db: sqlite3.Connection, sql: str, keys: Iterable[str]) -> list[sqlite3.Row]:
     keys = list(dict.fromkeys(keys))
     return db.execute(sql.format(','.join('?' * len(keys))), keys).fetchall() if keys else []
 
 
-def _fts(q):
+def _fts(q: str) -> list[str | None]:
     """FTS5 expressions for a query: all words (last one as a prefix), then any word."""
     words = re.findall(r'\w+', q.lower())
     words = [w for w in words if w not in STOP] or words
@@ -746,7 +758,7 @@ def _fts(q):
     return [' '.join(terms), ' OR '.join(loose) if len(terms) > 1 and loose else None]
 
 
-def _exact(db, q):
+def _exact(db: sqlite3.Connection, q: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]], bool]:
     """(exact hits, gene-alias hits, whether q was a structured query (rsID, region, ontology id) that needs no
     full-text search)."""
     m = re.fullmatch(r'rs(\d+)', q, re.I)
@@ -785,7 +797,7 @@ def _exact(db, q):
     return out, aliases, False
 
 
-def _rsid_hits(db, rs):
+def _rsid_hits(db: sqlite3.Connection, rs: int) -> list[dict[str, Any]]:
     """One variant hit per rsID: ClinVar records (normalised position) and GWAS Catalog associations."""
     notes, site = [], None
     for x in db.execute('SELECT vid, chrom, pos FROM explorer_clinvar_rs WHERE rsid = ?', (rs,)).fetchall():
@@ -805,7 +817,7 @@ def _rsid_hits(db, rs):
              'snippet': '; '.join(notes[:4]), 'chrom': c, 'start': p, 'end': e, 'gene': gene}]
 
 
-def _chrom(c):
+def _chrom(c: str) -> str:
     c = str(c).removeprefix('chr').removeprefix('Chr').upper()
     c = 'MT' if c == 'M' else c
     if c not in core.CHROMS:
@@ -813,7 +825,7 @@ def _chrom(c):
     return c
 
 
-def _parse_region(q):
+def _parse_region(q: str) -> tuple[str, int, int] | None:
     m = REGION_RX.fullmatch(q.strip())
     if not m:
         return None
@@ -827,7 +839,7 @@ def _parse_region(q):
 
 # ---------------------------------------------------------------- gene, condition, region views
 
-def gene(symbol, gid=None):
+def gene(symbol: str, gid: str | None = None) -> dict[str, Any]:
     """Gene card (location, MANE structure, conditions, known ClinVar variants, GWAS hits within 50 kb, link-outs);
     with gid also the person's variants (MANE span +/- 2 kb), CDS coverage, SV/CNV calls and GWAS genotypes."""
     db = kb.connect()
@@ -842,6 +854,7 @@ def gene(symbol, gid=None):
              for x in db.execute('''SELECT l.*, c.name, c.sensitive FROM explorer_gene_condition l
                                     JOIN explorer_conditions c ON c.id = l.condition WHERE l.symbol = ?
                                     ORDER BY l.rank, c.name''', (sym,))]
+    out: dict[str, Any]
     out = {'gene': {'symbol': sym, 'name': i.get('name') or r['name'], 'ensembl': r['id'], 'ncbi': i.get('ncbi'),
                     'hgnc': r['hgnc'], 'omim': i.get('omim'), 'chrom': chrom, 'start': r['start'], 'end': r['end'],
                     'strand': r['strand'], 'biotype': r['biotype'],
@@ -850,7 +863,7 @@ def gene(symbol, gid=None):
                     'reviewed': i.get('reviewed')},
            'transcript': tx, 'conditions': conds, 'clinvar': _clinvar_known(db, sym), 'sensitive': sensitive,
            'links': _gene_links(sym, r, i)}
-    win = [chrom, max(1, s - 50000), e + 50000]
+    win: list[Any] = [chrom, max(1, s - 50000), e + 50000]
     out['gwas'] = _gwas_rows(db, 'a.chrom = ? AND a.pos BETWEEN ? AND ?', win) | {'window': win}
     items, person = [], None
     near = {x['symbol'] for x in _genes_in(db, chrom, s - 2000, e + 2000)} - {sym}
@@ -880,7 +893,7 @@ def gene(symbol, gid=None):
     return _envelope(db, _gene_summary(out, person), items, limits, **out)
 
 
-def condition(cid, gid=None):
+def condition(cid: str, gid: str | None = None) -> dict[str, Any]:
     """Condition card (summary, inheritance, genes with evidence, GWAS associations, link-outs); with gid also the
     person's notable variants in the linked genes, per-gene coverage and genotypes at GWAS sites. A GWAS trait id
     (e.g. EFO:0004611, LDL cholesterol) returns the same shape with the GWAS part only."""
@@ -902,6 +915,7 @@ def condition(cid, gid=None):
                 'summary': None, 'summary_source': None, 'summary_url': None, 'reviewed': None, 'inheritance': [],
                 'sensitive': True, 'related': [dict(r) for r in related]}
         traits = [cid]
+    genes: list[dict[str, Any]]
     genes = [_link_row(x) | {'symbol': x['symbol'], 'name': x['name'], 'chrom': x['chrom'],
                              'sensitive': bool(x['sensitive'])}
              for x in db.execute('''SELECT l.*, i.name, i.sensitive, (SELECT chrom FROM genes WHERE symbol = l.symbol
@@ -929,7 +943,7 @@ def condition(cid, gid=None):
     return _envelope(db, _condition_summary(cond, genes, gw, items), items or [], limits, **out)
 
 
-def region(gid, chrom, start, end, limit=None):
+def region(gid: str, chrom: str, start: int | str, end: int | str, limit: int | None = None) -> dict[str, Any]:
     """The person's variants in chrom:start-end (first `limit`, with `truncated`) and the genes overlapping it."""
     g, c, limit = _genome(gid), _chrom(chrom), limit or MAX_ITEMS
     s, e = int(start), int(end)
@@ -956,13 +970,13 @@ def region(gid, chrom, start, end, limit=None):
                      truncated=truncated)
 
 
-def _genome(gid):
+def _genome(gid: str) -> core.Genome:
     if not re.fullmatch(r'[\w-]+', gid or '') or not (core.GENOMES / gid / 'meta.json').exists():
         raise KeyError(f'no genome {gid}')
     return core.Genome(gid)
 
 
-def _gene_row(db, symbol):
+def _gene_row(db: sqlite3.Connection, symbol: str) -> sqlite3.Row:
     q = "SELECT * FROM genes WHERE symbol = ? COLLATE NOCASE ORDER BY mane IS NULL, biotype != 'protein_coding' LIMIT 1"
     r = db.execute(q, (symbol,)).fetchone()
     if r is None and re.fullmatch(r'[\w.-]+', symbol or ''):
@@ -973,7 +987,7 @@ def _gene_row(db, symbol):
     return r
 
 
-def _transcript(db, tx, strand):
+def _transcript(db: sqlite3.Connection, tx: str | None, strand: str) -> dict[str, Any] | None:
     if not tx:
         return None
     parts = db.execute('SELECT start, end, kind FROM exons WHERE transcript = ? ORDER BY start', (tx,)).fetchall()
@@ -982,12 +996,12 @@ def _transcript(db, tx, strand):
             'cds': [[a, b] for a, b, k in parts if k == 'CDS']} if exons else None
 
 
-def _link_row(x):
+def _link_row(x: sqlite3.Row) -> dict[str, Any]:
     return {'gencc': x['gencc'], 'rank': x['rank'], 'moi': x['moi'], 'submitters': json.loads(x['submitters']),
             'clinvar': CLINVAR_LINK[x['clinvar']], 'medlineplus': bool(x['medlineplus'])}
 
 
-def _annotate(v, sensitive):
+def _annotate(v: dict[str, Any], sensitive: bool) -> dict[str, Any]:
     """Shared variant dict + tier, evidence, notable and sensitive."""
     c = v['clinvar']
     lof = bool(v['transcript'] and v['transcript'] == variants.mane().get(v['gene']) and
@@ -1005,12 +1019,12 @@ def _annotate(v, sensitive):
     return v
 
 
-def _background(v):
+def _background(v: dict[str, Any]) -> bool:
     """True for the intronic/intergenic variants without ClinVar records that fill most of a large gene."""
     return not v['clinvar'] and set(v['consequence'].split('&')) <= {'intron', 'intergenic'}
 
 
-def _carried(g, top):
+def _carried(g: core.Genome, top: list[dict[str, Any]]) -> None:
     """carried on known ClinVar variants: True, False (confidently reference or another allele at depth >= 8) or None
     (no confident call: not assessed)."""
     calls = g.genotypes([(v['chrom'], v['pos'], v['ref'], v['alt']) for v in top], min_dp=8)
@@ -1020,7 +1034,7 @@ def _carried(g, top):
 
 
 @functools.cache
-def _known_limits():
+def _known_limits() -> dict[str, str]:
     """{symbol: why small-variant calls cannot rule out disease}: the carrier panel's curated notes (pseudogenes,
     exon deletions, inversions, repeats) plus well-known repeat-expansion and copy-number genes."""
     out = dict.fromkeys(REPEAT_GENES, REPEAT_NOTE) | dict.fromkeys(CNV_GENES, CNV_NOTE)
@@ -1033,15 +1047,16 @@ def _known_limits():
     return out
 
 
-def _assess(sym, cov, absent=False):
+def _assess(sym: str, cov: dict[str, Any] | None, absent: bool = False) -> tuple[str, str | None]:
     """(status, note) of a gene scan without a notable variant: 'not_found' only when >= 95% of the MANE CDS was
     confidently called, at most 20% of it is paralogous and no curated limit applies; else 'partly_assessed' or
     'not_assessed', with the reason."""
-    f = cov and cov['certified_fraction']
+    f = cov['certified_fraction'] if cov else None
     if absent:
         return 'not_assessed', 'not applicable: this genome has no Y chromosome'
     if f is None:  # ponytail: PAR genes land here until variants.gene_rows prefers the MANE (X) row
         return 'not_assessed', 'coverage of a MANE Select coding sequence could not be measured'
+    assert cov  # f is not None
     p = cov['paralog_fraction'] or 0
     note = (_known_limits().get(sym) or
             (f'{p:.0%} of the coding sequence lies in paralogous or low-mappability DNA, where short-read calls are '
@@ -1050,7 +1065,7 @@ def _assess(sym, cov, absent=False):
     return ('partly_assessed', note) if note else ('not_found', None)
 
 
-def _clinvar_known(db, sym, top=25):
+def _clinvar_known(db: sqlite3.Connection, sym: str, top: int = 25) -> dict[str, Any]:
     """Counts and the best-reviewed pathogenic/likely pathogenic ClinVar records for a gene."""
     rows = db.execute('SELECT * FROM clinvar WHERE gene = ?', (sym,)).fetchall()
     plp = [r for r in rows if _plp(r['sig'])]
@@ -1070,12 +1085,12 @@ def _clinvar_known(db, sym, top=25):
             'url': f'https://www.ncbi.nlm.nih.gov/clinvar/?term={quote(sym)}%5Bgene%5D'}
 
 
-def _plp(sig):
+def _plp(sig: str) -> bool:
     terms = set(re.split(r'[|/,]', sig.replace(',_', ',')))
     return not any(t.startswith('Conflicting') for t in terms) and bool(terms & {'Pathogenic', 'Likely_pathogenic'})
 
 
-def _studies(db, traits):
+def _studies(db: sqlite3.Connection, traits: Collection[str]) -> str:
     """Comma-separated ids of the GWAS studies mapped to any of these trait ids."""
     if not traits:
         return ''
@@ -1084,7 +1099,7 @@ def _studies(db, traits):
                                                   [f'%,{t},%' for t in traits]))
 
 
-def _gwas_rows(db, where, args, sites=200, fetch=5000):
+def _gwas_rows(db: sqlite3.Connection, where: str, args: Sequence[Any], sites: int = 200, fetch: int = 5000) -> dict[str, Any]:
     """Best association per site (smallest p) for up to `sites` sites, with how many associations and traits each has."""
     total = db.execute(f"SELECT count(*), count(DISTINCT a.chrom || ':' || a.pos) FROM explorer_gwas a WHERE {where}",
                        args).fetchone()
@@ -1093,7 +1108,7 @@ def _gwas_rows(db, where, args, sites=200, fetch=5000):
                             FROM explorer_gwas a JOIN explorer_gwas_studies s ON s.id = a.study WHERE {where}
                             ORDER BY a.p_value LIMIT {fetch}''', args):
         k = (r['chrom'], r['pos'])
-        x = out.get(k)
+        x: dict[str, Any] | None = out.get(k)
         if x is None:
             if len(out) == sites:
                 continue
@@ -1111,7 +1126,7 @@ def _gwas_rows(db, where, args, sites=200, fetch=5000):
     return {'items': list(out.values()), 'associations': total[0], 'sites': total[1], 'sensitive': True}
 
 
-def _genotype(g, db, items):
+def _genotype(g: core.Genome, db: sqlite3.Connection, items: list[dict[str, Any]]) -> None:
     """Add the person's genotype and risk-allele count to GWAS items."""
     calls = _site_calls(g, {(i['chrom'], i['pos'], i['ref']) for i in items if i['ref']})
     known = _site_alleles(db, {(i['chrom'], i['pos']) for i in items})
@@ -1128,7 +1143,7 @@ def _genotype(g, db, items):
             i['note'] = 'not applicable: this genome has no Y chromosome'
 
 
-def _site_alleles(db, sites):
+def _site_alleles(db: sqlite3.Connection, sites: Iterable[tuple[str, int]]) -> dict[tuple[str, int], collections.Counter[str]]:
     """{site: Counter(base: votes)}: evidence for each site's other allele, used to recognise A/T and C/G sites: the
     single bases GWAS associations report (one vote per association, on either strand), ClinVar's alternate bases (one
     vote each: often a rare allele at a common SNP) and, decisively, the 1000 Genomes alternate of a common SNP (the
@@ -1150,7 +1165,7 @@ def _site_alleles(db, sites):
     return out
 
 
-def _site_calls(g, sites):
+def _site_calls(g: core.Genome, sites: Iterable[tuple[str, int, str]]) -> dict[tuple[str, int], dict[str, Any]]:
     """The person's alleles at SNP sites {(chrom, pos, ref)}: from SNV records, else a covering reference block with
     depth >= 8 (or only an indel anchored there). Sites inside a called deletion are left unresolved."""
     want = {(c, p): ref for c, p, ref in sites}
@@ -1188,7 +1203,8 @@ def _site_calls(g, sites):
     return out
 
 
-def _risk_count(alleles, ref, risk, known=()):
+def _risk_count(alleles: list[str] | None, ref: str | None, risk: str | None,
+                known: Iterable[str] = ()) -> tuple[int | None, str | None]:
     """Copies of a GWAS risk allele among the person's alleles -> (count or None, note). Authors report risk alleles
     on either strand, so A/T and C/G sites are counted only when heterozygous. The site's other allele is the person's
     own, else what `known` votes for (a Counter from _site_alleles, or a set): an alternate is reported as itself or its
@@ -1220,7 +1236,7 @@ def _risk_count(alleles, ref, risk, known=()):
     return 0, None
 
 
-def _structural(g, chrom, s, e):
+def _structural(g: core.Genome, chrom: str, s: int, e: int) -> list[dict[str, Any]]:
     """Manta SV and Canvas CNV calls overlapping [s, e] (imprecise breakpoints: orientation only)."""
     out = []
     for path, caller in ((g.sv, 'Manta'), (g.cnv, 'Canvas')):
@@ -1239,11 +1255,12 @@ def _structural(g, chrom, s, e):
 
 
 @functools.cache
-def _cn_field(path):
+def _cn_field(path: Path) -> str:
     return '[%CN]' if 'ID=CN,' in core.run(['bcftools', 'view', '-h', path]) else '.'
 
 
-def _notable(g, db, genes, sensitive):
+def _notable(g: core.Genome, db: sqlite3.Connection, genes: dict[str, dict[str, Any]],
+             sensitive: bool) -> list[dict[str, Any]]:
     """The person's ClinVar P/LP variants (any stars) and MANE loss-of-function variants (any call quality: check
     `confidence`) in these genes; a ClinVar variant outside any transcript (e.g. a promoter) counts for its ClinVar
     gene."""
@@ -1264,13 +1281,13 @@ def _notable(g, db, genes, sensitive):
     return out
 
 
-def _genes_in(db, c, s, e):
+def _genes_in(db: sqlite3.Connection, c: str, s: int, e: int) -> list[dict[str, Any]]:
     return [dict(r) for r in db.execute(
         '''SELECT symbol, name, biotype, start, end FROM genes WHERE chrom = ? AND start <= ? AND end >= ?
            AND symbol NOT LIKE 'ENSG%' ORDER BY biotype != 'protein_coding', start''', (c, e, s))]
 
 
-def _gene_links(sym, r, i):
+def _gene_links(sym: str, r: sqlite3.Row, i: dict[str, Any]) -> dict[str, str | None]:
     q = quote(sym)
     return {'medlineplus': i.get('url'),
             'clinvar': f'https://www.ncbi.nlm.nih.gov/clinvar/?term={q}%5Bgene%5D',
@@ -1283,7 +1300,7 @@ def _gene_links(sym, r, i):
             'pubmed': f'https://pubmed.ncbi.nlm.nih.gov/?term={q}%5Btiab%5D'}
 
 
-def _condition_links(cond, genes, traits):
+def _condition_links(cond: dict[str, Any], genes: list[dict[str, Any]], traits: list[str]) -> dict[str, Any]:
     name, x = quote(f'"{cond["name"]}"'), cond['xrefs']
     out = {'medlineplus': cond['summary_url'] if cond['summary_source'] == 'MedlinePlus Genetics' else None,
            'mondo': f"https://monarchinitiative.org/{cond['id']}" if cond['id'].startswith('MONDO:') else None,
@@ -1300,7 +1317,7 @@ def _condition_links(cond, genes, traits):
     return out
 
 
-def _gene_summary(out, person):
+def _gene_summary(out: dict[str, Any], person: dict[str, Any] | None) -> str:
     gn = out['gene']
     linked = [c for c in out['conditions'] if c['rank'] <= CURATED]
     s = (f"{gn['symbol']} ({gn['name']}) is on chromosome {gn['chrom']}. " +
@@ -1332,14 +1349,14 @@ def _gene_summary(out, person):
     return s
 
 
-def _zyg(vs):
+def _zyg(vs: list[dict[str, Any]]) -> str:
     """'1 heterozygous, 1 homozygous' for a list of variants."""
     n = collections.Counter(v['zygosity'] for v in vs)
     return ', '.join(f'{n[z]} {w}' for z, w in (('het', 'heterozygous'), ('hom', 'homozygous'),
                                                 ('hemi', 'hemizygous')) if n[z])
 
 
-def _carrier_note(vs, moi):
+def _carrier_note(vs: list[dict[str, Any]], moi: str) -> str:
     """Context for heterozygous variants when every linked inheritance mode is recessive."""
     m = (moi or '').lower()
     if not vs or any(v['zygosity'] != 'het' for v in vs) or 'recessive' not in m or 'dominant' in m:
@@ -1350,11 +1367,12 @@ def _carrier_note(vs, moi):
             '(which matters for a recessive condition) cannot be told from these files.')
 
 
-def _names(xs, n=3):
+def _names(xs: list[str], n: int = 3) -> str:
     return ', '.join(xs[:n]) + (f' and {len(xs) - n} more' if len(xs) > n else '')
 
 
-def _condition_summary(cond, genes, gw, items):
+def _condition_summary(cond: dict[str, Any], genes: list[dict[str, Any]], gw: dict[str, Any],
+                       items: list[dict[str, Any]] | None) -> str:
     if cond['kind'] == 'trait':
         s = f"{cond['name']}: {gw['associations']:,} GWAS association(s) at {gw['sites']:,} site(s) with p < 5e-8."
         return s if items is None else s + ' Your genotypes at the top sites are shown; they are not a risk prediction.'
@@ -1392,7 +1410,8 @@ def _condition_summary(cond, genes, gw, items):
     return s
 
 
-def _envelope(db, summary, items, limitations, **rest):
+def _envelope(db: sqlite3.Connection, summary: str, items: list[dict[str, Any]], limitations: list[str],
+              **rest: Any) -> dict[str, Any]:
     sources = [dict(r) for r in db.execute('SELECT name, version, licence, url FROM explorer_sources')]
     return {'summary': summary, 'items': items, 'limitations': limitations, 'sources': sources, **rest}
 
@@ -1400,22 +1419,23 @@ def _envelope(db, summary, items, limitations, **rest):
 # ---------------------------------------------------------------- routes
 
 @route('GET', '/api/search')
-def _search_route(h, q='', **_):
+def _search_route(h: Handler, q: str = '', **_: str) -> list[dict[str, Any]]:
     return search(q)
 
 
 @route('GET', '/api/gene/([^/]+)')
-def _gene_route(h, symbol, genome=None, **_):
+def _gene_route(h: Handler, symbol: str, genome: str | None = None, **_: str) -> dict[str, Any]:
     return gene(symbol, genome)
 
 
 @route('GET', '/api/condition/([^/]+)')
-def _condition_route(h, cid, genome=None, **_):
+def _condition_route(h: Handler, cid: str, genome: str | None = None, **_: str) -> dict[str, Any]:
     return condition(cid, genome)
 
 
 @route('GET', '/api/region')
-def _region_route(h, genome=None, chrom=None, start=None, end=None, **_):
+def _region_route(h: Handler, genome: str | None = None, chrom: str | None = None, start: str | None = None,
+                  end: str | None = None, **_: str) -> dict[str, Any]:
     if not (genome and chrom and start and end):
         raise ValueError('genome, chrom, start and end are required')
     return region(genome, chrom, start, end)
@@ -1423,10 +1443,10 @@ def _region_route(h, genome=None, chrom=None, start=None, end=None, **_):
 
 # ---------------------------------------------------------------- self-check: python3 -m mendel.explorer
 
-def _check_synthetic():
+def _check_synthetic() -> None:
     assert _risk_count(['A', 'G'], 'A', 'G') == (1, None) and _risk_count(['G', 'G'], 'A', 'G') == (2, None)
     assert _risk_count(['A', 'A'], 'A', 'G') == (0, None) and _risk_count(['A', 'A'], 'A', 'A', {'G'}) == (2, None)
-    assert _risk_count(['A', 'A'], 'A', 'A')[1].startswith('other allele unknown')  # could be an A/T site
+    assert (_risk_count(['A', 'A'], 'A', 'A')[1] or '').startswith('other allele unknown')  # could be an A/T site
     assert _risk_count(['A', 'A'], 'A', 'A', {'T'})[0] is None  # A/T site known from other studies or ClinVar
     assert _risk_count(['G'], 'A', 'G') == (1, None)  # hemizygous
     assert _risk_count(['A', 'C'], 'A', 'G')[0] == 1  # G cannot occur at an A/C site: read as C on the other strand
@@ -1533,7 +1553,7 @@ is_a: MONDO:0000005
                                                  'Parkinson disease'))
 
 
-def _check_search():
+def _check_search() -> None:
     keys = lambda q, kind: [h['key'] for h in search(q) if h['kind'] == kind]  # noqa: E731
     assert search('cystic fibrosis')[0]['key'] == 'MONDO:0009061' and 'CFTR' in keys('cystic fibrosis', 'gene')
     assert 'MEFV' in keys('familial mediterranean fever', 'gene')
@@ -1550,7 +1570,7 @@ def _check_search():
     assert search('OMIM:219700')[0]['key'] == search('MONDO:0009061')[0]['key'] == 'MONDO:0009061'
 
 
-def _check_kb():
+def _check_kb() -> None:
     db = kb.connect()
     rows = db.execute('SELECT chrom, pos, ref FROM explorer_gwas WHERE rowid % 40009 = 1').fetchall()
     assert len(rows) > 10 and all(r['ref'] == core.refseq(r['chrom'], r['pos']) for r in rows), 'GWAS REF mismatch'
@@ -1575,13 +1595,13 @@ def _check_kb():
     assert known == curated, f'unknown curated gene symbols: {curated - known}'
 
 
-def _gid():
+def _gid() -> str:
     gs = [g.id for g in core.genomes()]
     assert gs, 'no genomes imported'
     return gs[0]
 
 
-def _check_views():
+def _check_views() -> None:
     gid = _gid()
     r = gene('CFTR', gid)
     tx, cov = r['transcript'], r['coverage']
@@ -1612,7 +1632,7 @@ def _check_views():
     assert g['truncated'] and len(g['items']) == 5000
 
 
-def _check_speed():
+def _check_speed() -> None:
     gid, out = _gid(), []
     for fn, arg in ((gene, 'CFTR'), (gene, 'BRCA2'), (condition, 'MONDO:0009061'), (condition, 'MONDO:0018088')):
         fn(arg, gid)  # warm the per-chromosome caches
@@ -1623,7 +1643,7 @@ def _check_speed():
     assert all(s < 1.5 for _, s in out), 'slower than 1.5 s (is the machine busy?)'
 
 
-def _check_family():
+def _check_family() -> None:
     """Children's variants and GWAS genotypes must be explainable by their parents (trios from family.json)."""
     f = core.DATA / 'family' / 'family.json'
     trios = json.loads(f.read_text()).get('trios', []) if f.exists() else []

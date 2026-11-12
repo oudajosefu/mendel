@@ -8,7 +8,7 @@ assert 'mendel-test-data' in str(core.DATA), 'run the tests from the repository 
 
 
 class DemoTest(unittest.TestCase):
-    def test_blocks_tile_each_segment_around_the_calls(self):
+    def test_blocks_tile_each_segment_around_the_calls(self) -> None:
         seq = b'ACGTACGTAC'
         calls = {3: ('G', 'A', '0/1'), 5: ('ACG', 'A', '1/1'), 6: ('C', 'T', '0/1'), 12: ('T', 'C', '1')}
         rows = [ln.split('\t') for ln in demo.contig_lines('1', seq, calls, [(1, 8, False), (9, 10, True)])]
@@ -21,12 +21,12 @@ class DemoTest(unittest.TestCase):
             ('9', 'A', '.', 'END=10', '0:.:32:99:30'),  # a haploid segment; the call at 12 lies outside every segment
         ])
 
-    def test_genotype_draws(self):
+    def test_genotype_draws(self) -> None:
         rng = random.Random(1)
         self.assertEqual([demo._draw(rng, f) for f in ([0.0, 0.0], [1.0, 1.0], [1.0, 0.0], [1.0], [0.0])],
                          [None, '1/1', '0/1', '1', None])
 
-    def test_segments(self):
+    def test_segments(self) -> None:
         self.assertEqual(demo._segments('Y', 57227415, 'female'), [])
         self.assertEqual([h for *_, h in demo._segments('X', 156040895, 'male')], [False, True, False])
         self.assertEqual(demo._segments('X', 156040895, 'female'), [(1, 156040895, False)])

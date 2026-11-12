@@ -25,7 +25,10 @@ partially_screened, not_assessable, carrier, possible_carrier, possibly_affected
 import collections
 import functools
 import json
+import sqlite3
+from collections.abc import Iterable
 from pathlib import Path
+from typing import Any, cast
 
 from . import core, kb, variants
 
@@ -45,18 +48,18 @@ DEFAULT_TEST = 'Clinical carrier screening that sequences {gene} in an accredite
 
 
 @functools.cache
-def panel():
+def panel() -> dict[str, Any]:
     """Curated panel: genes by symbol, guardrails by (chrom, pos, ref, alt), sources."""
     d = json.loads(PANEL.read_text())
     return {'genes': {x['symbol']: x for x in d['genes']}, 'sources': d['sources'], 'version': d['version'],
             'guardrails': {(x['chrom'], x['pos'], x['ref'], x['alt']): x for x in d['guardrails']}}
 
 
-def test_for(gene, m):
+def test_for(gene: str, m: dict[str, Any]) -> str:
     return m.get('test') or DEFAULT_TEST.format(gene=gene)
 
 
-def kb_step(db):
+def kb_step(db: sqlite3.Connection) -> None:
     """carrier_genes and carrier_guardrails tables from the curated panel (guardrail REF checked against GRCh38)."""
     p = panel()
     bad = [k for k in p['guardrails'] if core.refseq(k[0], k[1], k[1] + len(k[2]) - 1) != k[2]]
@@ -77,7 +80,7 @@ def kb_step(db):
                    [(x['gene'], *k, x['hgvs'], x['action'], x['label'], x['note']) for k, x in p['guardrails'].items()])
 
 
-def guardrail(v):
+def guardrail(v: dict[str, Any]) -> tuple[str, str, str] | None:
     """(action, label, note) for a curated or ClinVar-flagged mild/uncertain allele, else None.
     'exclude' = not a carrier finding (uncertain, benign, pseudodeficiency); 'label' = report with a caveat."""
     rule = panel()['guardrails'].get((v['chrom'], v['pos'], v['ref'], v['alt']))
@@ -94,7 +97,7 @@ def guardrail(v):
     return None
 
 
-def clinvar_gene(geneinfo, bcsq, genes):
+def clinvar_gene(geneinfo: str, bcsq: str, genes: dict[str, dict[str, Any]]) -> str | None:
     """Panel gene a ClinVar record belongs to. ClinVar lists every gene a variant overlaps (in no meaningful order),
     so with several genes the one whose protein-coding transcript the variant changes (bcftools csq) wins; the first
     listed gene is used only when none is changed (deep intronic). None for a neighbour's variant, e.g. a TYMP
@@ -110,7 +113,7 @@ def clinvar_gene(geneinfo, bcsq, genes):
     return listed[0] if listed[0] in genes else None
 
 
-def clinvar_annotations(g, regions):
+def clinvar_annotations(g: core.Genome, regions: Iterable[tuple[str, int, int]]) -> dict[core.Site, tuple[str, str]]:
     """(chrom, pos, ref, alt) -> (INFO/GENEINFO, INFO/BCSQ) of ClinVar-annotated calls (variants.shape drops both)."""
     regs = ','.join(f'{c}:{max(1, s - PAD)}-{e + PAD}' for c, s, e in regions)
     fmt = '%CHROM\t%POS\t%REF\t%ALT\t%INFO/GENEINFO\t%INFO/BCSQ\n'
@@ -121,7 +124,8 @@ def clinvar_annotations(g, regions):
     return out
 
 
-def plp_calls(g, genes, rows):
+def plp_calls(g: core.Genome, genes: dict[str, dict[str, Any]],
+              rows: dict[str, dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """ClinVar P/LP calls (tier finding or possible) in panel genes after guardrails, plus guardrail hits."""
     regions = [(r['chrom'], r['start'], r['end']) for r in rows.values()]
     curated, ann = panel()['guardrails'], clinvar_annotations(g, regions)
@@ -149,7 +153,7 @@ def plp_calls(g, genes, rows):
     return found, hits
 
 
-def family(g):
+def family(g: core.Genome) -> dict[str, Any]:
     """Parents and children of g (genome ids) from the family module's trios, if it has run."""
     p = core.DATA / 'family' / 'family.json'
     trios = json.loads(p.read_text()).get('trios', []) if p.exists() else []
@@ -162,7 +166,7 @@ def family(g):
     return out
 
 
-def origin(father, mother, son_x=False):
+def origin(father: str | None, mother: str | None, son_x: bool = False) -> str | None:
     """Parent of origin from the parents' call states ('alt'|'ref'|'other'|'nocall', None = not sequenced). A parent
     is ruled out only by a confident call without the allele, and a son's X always comes from his mother."""
     no = ('ref', 'other')
@@ -177,7 +181,7 @@ def origin(father, mother, son_x=False):
     return 'not seen in parents' if father in no and mother in no else None
 
 
-def trace(g, found, fam):
+def trace(g: core.Genome, found: list[dict[str, Any]], fam: dict[str, Any]) -> dict[str, str]:
     """Add inherited_from / transmitted_to to found variants; return {gene: 'cis'|'trans'} where the family resolves
     the phase of two heterozygous variants in one gene (recombination inside a gene is negligible). Relatives'
     reference calls count only at depth >= 8, so a no-call is never read as 'does not carry'."""
@@ -190,7 +194,7 @@ def trace(g, found, fam):
     has = lambda i, s: state(i, s) == 'alt'  # noqa: E731
     ref = lambda i, s: state(i, s) in ('ref', 'other')  # noqa: E731
 
-    def sent(c, other, s, x):
+    def sent(c: str, other: str, s: core.Site, x: bool) -> bool:
         """Child c received this variant from g (not possibly from the other parent)."""
         if x and g.sex == 'male':  # a father's only X goes to every daughter and to no son
             return sex.get(c) == 'female' and has(c, s)
@@ -223,14 +227,14 @@ def trace(g, found, fam):
     return phase
 
 
-def grade(v, m):
+def grade(v: dict[str, Any], m: dict[str, Any]) -> str:
     """Evidence for a P/LP call: 'strong' (ClinVar 2+ stars, good call, assessable gene); each weakness (1-star
     ClinVar record, low-confidence call, gene not assessable) costs a step down to 'moderate' and 'limited'."""
     weak = (variants.tier(v) != 'finding') + (v['confidence'] == 'low') + (m['assessability'] == 'not_assessable')
     return ('strong', 'moderate', 'limited')[min(weak, 2)]
 
 
-def caveats(v, m):
+def caveats(v: dict[str, Any], m: dict[str, Any]) -> list[str]:
     out = []
     if variants.tier(v) == 'possible':
         out.append('ClinVar classification from a single submitter (1 star); professional review recommended.')
@@ -243,7 +247,9 @@ def caveats(v, m):
     return out + ['Detected from short-read genome data, not a validated clinical assay.']
 
 
-def classify(found, sex, genes, phase=None):
+def classify(found: list[dict[str, Any]], sex: str | None, genes: dict[str, dict[str, Any]],
+             phase: dict[str, str] | None = None
+             ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     """Split P/LP calls into carrier items, possibly-affected entries and the compact couple export."""
     phase = phase or {}
     by_gene = collections.defaultdict(list)
@@ -269,7 +275,7 @@ def classify(found, sex, genes, phase=None):
     return items, affected, [{k: v.get(k) for k in keys} for v in found]
 
 
-def carrier_item(v, m, cis=False):
+def carrier_item(v: dict[str, Any], m: dict[str, Any], cis: bool = False) -> dict[str, Any]:
     gene = v['gene']
     you = 'You carry' if v['status'] == 'carrier' else 'You may carry'
     if m['inheritance'] == 'XL':
@@ -290,7 +296,7 @@ def carrier_item(v, m, cis=False):
         'meaning': meaning, 'next_step': step, 'sensitive': bool(m.get('sensitive')), 'limitations': caveats(v, m)}
 
 
-def affected_entry(gene, m, vs, reason):
+def affected_entry(gene: str, m: dict[str, Any], vs: list[dict[str, Any]], reason: str) -> dict[str, Any]:
     if reason == 'hemizygous (male)':
         meaning = (f"A variant linked to {m['condition']} was found on your only X chromosome. In men this usually "
                    'means the condition itself or a milder form. All of your daughters would inherit it as carriers; '
@@ -317,7 +323,7 @@ def affected_entry(gene, m, vs, reason):
                          'laboratory before acting on it.', 'limitations': list(dict.fromkeys(lim))}
 
 
-def sites_called(g, genes):
+def sites_called(g: core.Genome, genes: dict[str, dict[str, Any]]) -> dict[str, list[int]]:
     """Per gene: [known ClinVar P/LP small-variant sites (1+ star), how many were confidently genotyped
     (reference block depth >= 8 or a PASS call), how many lie in GIAB low-mappability/segdup sequence]."""
     db = kb.connect()
@@ -335,7 +341,7 @@ def sites_called(g, genes):
     return out
 
 
-def gene_status(m, called, paralog):
+def gene_status(m: dict[str, Any], called: float | None, paralog: float) -> tuple[str, str | None]:
     """('screened'|'partially_screened'|'not_assessable', reason) from curation and measured callability."""
     a = m['assessability']
     if a == 'not_assessable':
@@ -354,16 +360,16 @@ def gene_status(m, called, paralog):
     return 'screened', None
 
 
-def residual(c, dr):
+def residual(c: float, dr: float) -> float:
     """Chance of still being a carrier after a negative screen (Bayes): c(1-DR)/(1-c*DR); never zero for DR < 1."""
     return c * (1 - dr) / (1 - c * dr)
 
 
-def one_in(p):
+def one_in(p: float) -> str:
     return f'1 in {round(1 / p):,}'
 
 
-def prior_text(m):
+def prior_text(m: dict[str, Any]) -> str | None:
     p = m.get('prior') or {}
     me = p.get('middle_east', {})
     if 'low' in me:
@@ -377,7 +383,9 @@ def prior_text(m):
     return None
 
 
-def gene_table(genes, cov, called, items, affected, sex):
+def gene_table(genes: dict[str, dict[str, Any]], cov: dict[str, dict[str, Any]], called: dict[str, list[int]],
+               items: list[dict[str, Any]], affected: list[dict[str, Any]],
+               sex: str | None) -> dict[str, dict[str, Any]]:
     result = {}
     for v in items:
         result.setdefault(v['gene'], v['status'])
@@ -395,9 +403,9 @@ def gene_table(genes, cov, called, items, affected, sex):
         res = result.get(gene) or {'screened': 'none_found', 'partially_screened': 'none_found_partial'}.get(
             status, 'not_assessed')
         p = m.get('prior') or {}
-        risk = None
+        risk: dict[str, Any] | None = None
         if res == 'none_found' and ('max_cf' in p or 'low' in p.get('middle_east', {})):
-            dr = round(MAX_DR * (site_frac if site_frac is not None else cert), 3)
+            dr = round(MAX_DR * (site_frac if site_frac is not None else cast(float, cert)), 3)  # screened: one is set
             risk = {'detection': dr}
             if 'max_cf' in p:
                 r = residual(p['max_cf'], dr)
@@ -440,11 +448,11 @@ def gene_table(genes, cov, called, items, affected, sex):
     return out
 
 
-def _alt_reads(x):
+def _alt_reads(x: str) -> int | None:
     return int(x.split(',')[-1]) if x not in ('.', '') else None
 
 
-def sv_records(g):
+def sv_records(g: core.Genome) -> list[dict[str, Any]]:
     """Deletions/duplications from Manta (sv.vcf.gz) and copy-number changes from Canvas (cnv.vcf.gz)."""
     out = []
     if g.sv.exists():
@@ -465,7 +473,8 @@ def sv_records(g):
     return out
 
 
-def select_sv(records, cds, alpha):
+def select_sv(records: list[dict[str, Any]], cds: dict[str, tuple[str, list[tuple[int, int]]]],
+              alpha: tuple[str, int, int]) -> list[dict[str, Any]]:
     """Events overlapping coding exons of panel genes ({gene: (chrom, [(start, end)])}) or the alpha-globin
     cluster (chrom, start, end); filtered events are kept only in the alpha-globin cluster, and Manta events of
     BIG_SV or more only where Canvas calls the same change over at least half of them."""
@@ -501,7 +510,8 @@ def select_sv(records, cds, alpha):
     return out
 
 
-def sv_flags(g, genes, rows, fam):
+def sv_flags(g: core.Genome, genes: dict[str, dict[str, Any]], rows: dict[str, dict[str, Any]],
+             fam: dict[str, Any]) -> list[dict[str, Any]]:
     """SV/CNV hints for panel genes, with the relatives in whom an overlapping event of the same type was called."""
     db = kb.connect()
     cds = {s: (r['chrom'], [(x['start'], x['end']) for x in db.execute(
@@ -519,14 +529,14 @@ def sv_flags(g, genes, rows, fam):
     return flags
 
 
-def clinvar_version():
+def clinvar_version() -> str | None:
     for ln in core.lines(['bcftools', 'view', '-h', core.RES / 'clinvar' / 'clinvar.norm.vcf.gz']):
         if ln.startswith('##fileDate='):
             return ln.split('=', 1)[1]
     return None
 
 
-def run(g):
+def run(g: core.Genome) -> dict[str, Any]:
     """Carrier screen of one genome (result keys in the module docstring)."""
     if 'ID=CLNSIG,' not in core.run(['bcftools', 'view', '-h', g.variants]):  # else every gene would look negative
         raise RuntimeError('variants.vcf.gz has no ClinVar annotation: run `python -m mendel setup`, then re-import.')
@@ -556,7 +566,7 @@ def run(g):
             'counts': counts, 'limitations': limitations(g), 'sources': sources(p)}
 
 
-def summary(counts, items, affected):
+def summary(counts: dict[str, int], items: list[dict[str, Any]], affected: list[dict[str, Any]]) -> str:
     """Plain-language overview; opt-in (sensitive) results are counted, not named."""
     s = (f"Checked {counts['genes']} carrier-screening genes: {counts['screened']} fully screened, "
          f"{counts['partially_screened']} partly screened and {counts['not_assessable']} not assessable from these "
@@ -579,7 +589,7 @@ def summary(counts, items, affected):
     return s
 
 
-def limitations(g):
+def limitations(g: core.Genome) -> list[str]:
     out = ['Only known ClinVar pathogenic/likely pathogenic small variants are used (2+ review stars = finding, '
            '1 star = possible finding); 0-star records, variants of uncertain significance and novel variants, '
            'including predicted loss-of-function, are not evaluated.',
@@ -607,7 +617,7 @@ def limitations(g):
     return out
 
 
-def sources(p):
+def sources(p: dict[str, Any]) -> list[dict[str, Any]]:
     s = [{'name': x['name'], 'version': None, 'url': x['url']} for x in p['sources'].values()]
     return s + [{'name': 'Mendel carrier panel (mendel/data/carrier_genes.json)', 'version': p['version'], 'url': None},
                 {'name': 'ClinVar', 'version': clinvar_version(), 'url': kb.CLINVAR_URL},
@@ -616,11 +626,11 @@ def sources(p):
                 {'name': 'Manta SV and Canvas CNV calls from the sequencing provider', 'version': None, 'url': None}]
 
 
-def _selftest():
+def _selftest() -> bool:
     """Synthetic cases plus real-data sanity and family checks; prints PASS/FAIL lines."""
     fails = []
 
-    def check(name, ok):
+    def check(name: str, ok: object) -> None:
         print(('PASS' if ok else 'FAIL'), name)
         if not ok:
             fails.append(name)
@@ -636,7 +646,8 @@ def _selftest():
     check('guardrails: REF matches GRCh38 and gene is in the panel', all(
         core.refseq(c, pos, pos + len(r) - 1) == r and x['gene'] in genes for (c, pos, r, a), x in p['guardrails'].items()))
 
-    def v(gene, pos, zyg='het', stars=2, conf='high', chrom='1'):
+    def v(gene: str, pos: int, zyg: str = 'het', stars: int = 2, conf: str = 'high',
+          chrom: str = '1') -> dict[str, Any]:
         return {'chrom': chrom, 'pos': pos, 'ref': 'A', 'alt': 'G', 'gene': gene, 'zygosity': zyg, 'confidence': conf,
                 'flags': [] if conf == 'high' else ['low depth'], 'label': None, 'label_note': None,
                 'clinvar': {'plp': True, 'stars': stars, 'conflicting': False, 'conditions': 'x'}}
@@ -670,8 +681,8 @@ def _selftest():
     pd = {'chrom': '1', 'pos': 1, 'ref': 'A', 'alt': 'G', 'clinvar': {'conditions': 'ARYLSULFATASE A PSEUDODEFICIENCY'}}
     t5 = {'chrom': '7', 'pos': 117548628, 'ref': 'GTT', 'alt': 'G', 'clinvar': {}}
     check('guardrails: MEFV p.Glu148Gln and CFTR 5T excluded, GJB2 p.Val37Ile labelled, pseudodeficiency-only excluded',
-          guardrail(e148q)[0] == guardrail(t5)[0] == 'exclude' and guardrail(v37i)[0] == 'label' and
-          guardrail(pd)[0] == 'exclude')
+          (guardrail(e148q) or (None,))[0] == (guardrail(t5) or (None,))[0] == 'exclude' and
+          (guardrail(v37i) or (None,))[0] == 'label' and (guardrail(pd) or (None,))[0] == 'exclude')
     csq = lambda s, kind='missense', bt='protein_coding': f'{kind}|{s}|ENST1|{bt}|+|1A>1V|1A>G'  # noqa: E731
     check('ClinVar gene: G6PD variant listed behind IKBKG kept, TYMP frameshift listed under SCO2 and MMAB splice '
           'variant listed under MVK not borrowed, deep-intronic and LOC-listed records kept',

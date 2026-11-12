@@ -1,9 +1,10 @@
 """Feature routes. Each feature module registers its own routes with @server.route on import."""
 import importlib
 import json
+from typing import Any
 
 from . import core
-from .server import route
+from .server import Handler, route
 
 for _name in ('explorer', 'chromosomes', 'couple', 'family_api', 'settings', 'ai'):
     try:
@@ -14,7 +15,7 @@ for _name in ('explorer', 'chromosomes', 'couple', 'family_api', 'settings', 'ai
 
 
 @route('GET', '/api/family')
-def family(h):
+def family(h: Handler) -> Any:
     try:
         return json.loads((core.DATA / 'family' / 'family.json').read_text())
     except (FileNotFoundError, ValueError):  # not run yet, or removed/half-written by a family run right now

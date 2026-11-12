@@ -39,9 +39,12 @@ import gzip
 import io
 import json
 import re
+import sqlite3
 import urllib.request
 import xml.etree.ElementTree as ET
+from collections.abc import Iterable, Sequence
 from pathlib import Path
+from typing import Any, cast
 
 from . import core, kb, variants
 
@@ -59,7 +62,7 @@ BASES = {'A', 'C', 'G', 'T'}
 
 # ------------------------------------------------------------------ knowledge base
 
-def kb_step(db):
+def kb_step(db: sqlite3.Connection) -> None:
     """PhyloTree 17 (rCRS) and the YFull YTree with YBrowse GRCh38 positions -> haplogroups_* tables."""
     mt_nodes, weights, rules, hotspots = _mt_source()
     yver, ynodes, ypos, ystamp = _y_source()
@@ -116,15 +119,16 @@ def kb_step(db):
     print(f"kb: haplogroups mt {len(mt_nodes)} nodes; y {meta['y_stats']}")
 
 
-def _mt_source():
+def _mt_source() -> tuple[list[tuple[int, str | None, str | None, str]], list[tuple[str, float]], list[tuple[str, str]],
+                          list[str]]:
     """PhyloTree XML -> preorder [(ord, name, parent, polys)], weights, alignment rules, hotspots."""
     f = {n: kb.fetch(MT_URL + n, DIR / 'phylotree-rcrs-17.3' / n) for n in ('tree.xml', 'weights.txt', 'rules.csv', 'tree.yaml')}
     nodes = []
 
-    def walk(el, parent):
+    def walk(el: ET.Element, parent: str | None) -> None:
         for h in el.findall('haplogroup'):
             d = h.find('details')
-            polys = ' '.join(p.text.strip() for p in d.findall('poly')) if d is not None else ''
+            polys = ' '.join(cast(str, p.text).strip() for p in d.findall('poly')) if d is not None else ''  # <poly> has text
             nodes.append((len(nodes), h.get('name'), parent, polys))
             walk(h, h.get('name'))
     walk(ET.parse(f['tree.xml']).getroot(), None)
@@ -136,7 +140,8 @@ def _mt_source():
     return nodes, weights, list(rules.items()), re.findall(r'^\s*-\s*"([^"]+)"', block, re.M)
 
 
-def _y_source():
+def _y_source() -> tuple[str, list[tuple[str, str | None, list[int | None], list[str]]], dict[str, tuple[int, str, str]],
+                         str]:
     """YFull tree as preorder [(id, parent, ages, snp groups)] (paragroup '*' nodes dropped; ages = formed, its
     95% interval, TMRCA, its 95% interval) and YBrowse {snp name: (pos, ancestral, derived)} for the names it uses."""
     ver = kb.fetch(YFULL_URL + 'current_version.txt', DIR / 'yfull' / 'current_version.txt').read_text().strip()
@@ -144,7 +149,7 @@ def _y_source():
     nodes = []
     ages = ('formed', 'formedlowage', 'formedhighage', 'tmrca', 'tmrcalowage', 'tmrcahighage')
 
-    def walk(x, parent):
+    def walk(x: dict[str, Any], parent: str | None) -> None:
         for c in x.get('children', []):
             if c['id'].endswith('*'):
                 continue
@@ -157,7 +162,7 @@ def _y_source():
     return ver, nodes, pos, stamp
 
 
-def _ybrowse(names):
+def _ybrowse(names: set[str]) -> tuple[dict[str, tuple[int, str, str]], str]:
     """{name: (pos, anc, der)} for YBrowse point SNPs among names (a name listed at two positions is dropped).
 
     The 450 MB CSV is streamed once and only name/position/alleles are kept (resources/haplogroups/ybrowse_hg38.tsv.gz).
@@ -190,7 +195,7 @@ def _ybrowse(names):
     return out, stamp
 
 
-def _canonical(nid, groups):
+def _canonical(nid: str, groups: list[str]) -> str | None:
     """The SNP a node is usually named by: from its id ('E-V13' -> 'V13'; not 'A0-T'), else the customary/lowest
     M or P name."""
     if re.search(r'-\D*\d', nid):
@@ -205,7 +210,7 @@ def _canonical(nid, groups):
     return names[0] if names else None
 
 
-def _int(x):
+def _int(x: Any) -> int | None:
     try:
         return int(x)
     except (TypeError, ValueError):
@@ -215,7 +220,8 @@ def _int(x):
 # ------------------------------------------------------------------ mtDNA (HaploGrep-style)
 
 @functools.cache
-def _mt():
+def _mt() -> tuple[list[tuple[str, str | None, list[tuple[str, tuple[int, str], bool]]]], dict[str, float],
+                   list[tuple[list[str], list[str]]], set[str], dict[str, str]]:
     db = kb.connect()
     try:
         nodes = [(r['name'], r['parent'], [_poly(p) for p in r['polys'].split()])
@@ -228,7 +234,7 @@ def _mt():
     return nodes, weights, rules, set(json.loads(meta['mt_hotspots'])), meta
 
 
-def expected_polys(hg):
+def expected_polys(hg: str | None) -> dict[tuple[int, str], str]:
     """A haplogroup's polymorphisms relative to the rCRS, accumulated along the (rCRS-rooted) tree with
     back mutations ('!') removing earlier ones. Returns {key: poly}."""
     nodes = _mt()[0]
@@ -248,7 +254,7 @@ def expected_polys(hg):
     return exp
 
 
-def _poly(s):
+def _poly(s: str) -> tuple[str, tuple[int, str], bool]:
     """PhyloTree notation -> (name, key, back mutation?). Keys compare like HaploGrep: (pos, base) for
     substitutions, (pos, 'd') for deletions, (pos, '.') for any insertion after pos."""
     back = s.endswith('!')
@@ -260,7 +266,7 @@ def _poly(s):
     return s, (int(s[:-1]), s[-1]), back
 
 
-def to_polys(pos, ref, alt):
+def to_polys(pos: int, ref: str, alt: str) -> list[str]:
     """A normalised VCF allele -> PhyloTree notation, as HaploGrep's VCF import does."""
     if len(ref) == len(alt):
         return [f'{pos + i}{b}' for i, (a, b) in enumerate(zip(ref, alt)) if a != b]
@@ -269,7 +275,7 @@ def to_polys(pos, ref, alt):
     return [f"{pos}.1{alt[1:] if len(ref) == 1 else alt[:len(alt) - len(ref)]}"]
 
 
-def align(polys):
+def align(polys: Sequence[str]) -> list[str]:
     """HaploGrep's alignment rules: rewrite left-aligned indel calls into PhyloTree's placement, then join
     numbered insertions at one position ('309.1C 309.2C' -> '309.1CC') as HaploGrep's sample parser does."""
     left, out = set(polys), []
@@ -287,7 +293,7 @@ def align(polys):
     return list(dict.fromkeys(joined.get(p.partition('.')[0], p) if '.' in p else p for p in out))
 
 
-def classify_mt(polys, called=None, top=5):
+def classify_mt(polys: Iterable[str], called: set[int] | None = None, top: int = 5) -> dict[str, Any]:
     """Rank all PhyloTree haplogroups for a sample by HaploGrep's Kulczynski measure.
 
     polys: aligned sample polymorphisms ('73G', '249d', '315.1C'); called: positions with a certified call
@@ -325,7 +331,7 @@ def classify_mt(polys, called=None, top=5):
                       for p in order(p for k, p in sample.items() if k not in exp)]}
 
 
-def mt_sample(g):
+def mt_sample(g: core.Genome) -> tuple[list[str], set[int], list[str], dict[str, float], int]:
     """A genome's mtDNA as aligned PhyloTree polymorphisms + the positions with a certified call.
 
     Returns (polys, called positions, uncertain polys (non-PASS), {poly: alt-read fraction}, n variants).
@@ -354,7 +360,7 @@ def mt_sample(g):
     return polys, called - bad, uncertain, af, len(vs)
 
 
-def mt_qc(r, cov):
+def mt_qc(r: dict[str, Any], cov: float) -> tuple[str, list[str]]:
     """Evidence grade and HaploGrep's quality warnings (thresholds from haplogrep-core's QC rules) for a
     classify_mt() result. The tree is rooted at the rCRS (H2a2a1), which expects no mutations, so its Kulczynski
     score is 0.5 by construction; that branch is graded on its private mutations instead."""
@@ -377,7 +383,7 @@ def mt_qc(r, cov):
     return ('high' if q >= 0.9 else 'medium' if q >= 0.8 else 'low'), warn
 
 
-def _mt_result(g):
+def _mt_result(g: core.Genome) -> dict[str, Any]:
     polys, called, uncertain, af, n = mt_sample(g)
     r = classify_mt(polys, called)
     meta = _mt()[4]
@@ -395,7 +401,7 @@ def _mt_result(g):
 # ------------------------------------------------------------------ Y chromosome (YFull walk)
 
 @functools.cache
-def _y():
+def _y() -> tuple[list[dict[str, Any]], list[tuple[str, str, int, str, str, str]], dict[str, str]]:
     db = kb.connect()
     try:
         nodes = [dict(r) for r in db.execute('SELECT * FROM haplogroups_y ORDER BY ord')]
@@ -406,7 +412,7 @@ def _y():
     return nodes, [tuple(m) for m in markers], meta
 
 
-def walk_y(nodes, score):
+def walk_y(nodes: Sequence[tuple[str, str | None]], score: dict[str, tuple[int, int]]) -> list[str]:
     """Greedy descent of the Y tree: from the root, step into the child whose subtree holds the most net
     support (derived minus ancestral markers, summed along its best path) while that support is positive.
 
@@ -420,14 +426,14 @@ def walk_y(nodes, score):
         best[n] = d - a + max([0] + [best[c] for c in kids.get(n, ())])
     path, cur = [], None
     while kids.get(cur):
-        cur = max(kids[cur], key=best.get)
+        cur = max(kids[cur], key=best.__getitem__)
         if best[cur] <= 0:
             break
         path.append(cur)
     return path
 
 
-def classify_y(calls):
+def classify_y(calls: list[tuple[tuple[str, str, int, str, str, str], str]]) -> dict[str, Any] | None:
     """calls: [(marker, 'D'|'A')] with marker = (node, names, pos, ...). Returns the call and its support."""
     nodes, _, _ = _y()
     score, hits = {}, {}
@@ -449,7 +455,8 @@ def classify_y(calls):
                  for n in on for m, s in hits.get(n, ()) if s == 'A']
     below = [n['id'] for n in nodes if n['parent'] == path[t]]
     major = next((n for n in reversed(on) if '-' not in n), None)
-    major_snp = f"{re.match(r'[A-Z]+', major).group()}-{info[major]['snp']}" if major and info[major]['snp'] else None
+    major_snp = f"{cast(re.Match[str], re.match(r'[A-Z]+', major)).group()}-{info[major]['snp']}" \
+        if major and info[major]['snp'] else None  # a major clade id starts with capitals
     term = info[path[t]]
     label = f'{major_snp} ({major})' if major_snp else major or ''
     if path[t] != major:
@@ -467,7 +474,7 @@ def classify_y(calls):
             'tmrca': term['tmrca'], 'tmrca_ci': ci('tmrca_lo', 'tmrca_hi')}
 
 
-def y_calls(g):
+def y_calls(g: core.Genome) -> list[tuple[tuple[str, str, int, str, str, str], str]]:
     """[(marker, 'D'|'A')] for the usable Y markers with a certified call in genome g: a PASS haploid variant
     call, or a PASS reference block of depth >= Y_MIN_DP (a missing variant is never read as ancestral)."""
     markers = _y()[1]
@@ -483,7 +490,7 @@ def y_calls(g):
     return obs
 
 
-def _y_result(g):
+def _y_result(g: core.Genome) -> dict[str, Any]:
     _, markers, meta = _y()
     obs = y_calls(g)
     r = classify_y(obs)
@@ -499,11 +506,11 @@ def _y_result(g):
 # ------------------------------------------------------------------ result
 
 @functools.cache
-def _lineages():
+def _lineages() -> dict[str, Any]:
     return json.loads(LINEAGES.read_text())
 
 
-def lineage(kind, names):
+def lineage(kind: str, names: list[str]) -> dict[str, Any] | None:
     """Plain-language note for a haplogroup: mt matches the longest clade key that starts the name (and is not
     followed by a capital, e.g. 'H' fits 'H1a' but not 'HV'); y takes the deepest path node with a note."""
     L = _lineages()
@@ -549,7 +556,7 @@ LIMITS = [
     'mutation rate.']
 
 
-def _mt_text(mt):
+def _mt_text(mt: dict[str, Any]) -> str:
     if not mt['haplogroup']:
         return f"Not assessed: only {mt['coverage']:.0%} of the mtDNA tree positions were called."
     n = sum(x['kind'] != 'hotspot' for x in mt['extra'])
@@ -563,7 +570,7 @@ def _mt_text(mt):
             f"found, plus {extra}.")
 
 
-def _y_text(y):
+def _y_text(y: dict[str, Any]) -> str:
     ci = lambda c: f" (95% interval {c[0]:,}-{c[1]:,})" if c else ''
     s = (f"Paternal-line haplogroup {y['label']} (YFull tree): {y['derived']:,} markers along the path from the root "
          f"carry the derived allele ({len(y['conflicts'])} conflicting).")
@@ -579,7 +586,7 @@ def _y_text(y):
     return s
 
 
-def run(g):
+def run(g: core.Genome) -> dict[str, Any]:
     mt = _mt_result(g)
     y = _y_result(g) if g.sex == 'male' else None
     if mt['evidence'] == 'not assessed':
@@ -611,7 +618,7 @@ def run(g):
 
 # ------------------------------------------------------------------ self-check
 
-def _check():
+def _check() -> bool:
     ok = lambda cond, msg: print(('PASS ' if cond else 'FAIL ') + msg) or cond
     res = []
     seq = core.refseq('MT', 1, MT_LEN)
@@ -650,9 +657,11 @@ def _check():
     calls = [(m, 'D' if m[0] in path else 'A') for m in markers if m[0] in path or par.get(m[0]) in path]
     calls += [(by['R1b'][0], 'D'), (by['E'][0], 'A')]  # one stray derived, one conflict
     r = classify_y(calls)
+    assert r is not None  # every marker on E-V13's path is derived
     res.append(ok(r['haplogroup'] == target and r['major_snp'] == 'E-M96' and len(r['conflicts']) == 1,
                   f"synthetic Y {target} -> {r['haplogroup']} ({r['label']}), conflicts {len(r['conflicts'])}"))
     r = classify_y([(m, 'D' if m[5] == m[3] else 'A') for m in markers])  # the GRCh38 Y itself (an R1b man)
+    assert r is not None  # the reference is derived along its own path
     res.append(ok(r['major'] == 'R1b', f"GRCh38 reference Y -> {r['label']} (expected R1b)"))
     st = json.loads(meta['y_stats'])
     res.append(ok(st['usable'] > 100000 and st['allele_mismatch'] < 0.001 * st['placed'] and

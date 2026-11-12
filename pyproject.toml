@@ -39,8 +39,8 @@ Issues = "https://github.com/oudajosefu/mendel/issues"
 Changelog = "https://github.com/oudajosefu/mendel/blob/main/CHANGELOG.md"
 
 [dependency-groups]
-# uv sync and uv run install these too; mendel[claude] adds the anthropic SDK (Claude in Ask AI)
-dev = ["mendel[claude]", "ruff==0.17.5"]
+# uv run and uv sync install these too; mendel[claude] is there so that ty sees the anthropic SDK
+dev = ["mendel[claude]", "ruff==0.17.5", "ty==0.0.101"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["mendel"]
@@ -51,6 +51,12 @@ target-version = "py311"
 extend-exclude = ["data", "resources"]
 
 [tool.ruff.lint]
-select = ["E", "F", "W"]
-# long lines hold prompts and tables; small named lambdas and one-letter names are the house style
-ignore = ["E501", "E731", "E741"]
+select = ["E", "F", "W", "ANN", "UP"]  # ANN: every function is annotated; UP: in today's syntax (list[str], X | None)
+# long lines hold prompts and tables; small named lambdas and one-letter names are the house style; JSON is Any
+ignore = ["E501", "E731", "E741", "ANN401"]
+
+[tool.ty.rules]
+missing-type-argument = "error"  # dict[str, Any], not a bare dict
+
+[tool.ty.terminal]
+error-on-warning = true

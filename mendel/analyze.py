@@ -6,6 +6,9 @@ Either may expose kb_step(db) to add tables to the knowledge base during `setup`
 import importlib
 import time
 import traceback
+from collections.abc import Callable, Collection
+from types import ModuleType
+from typing import Any
 
 from . import core, kb
 
@@ -13,7 +16,7 @@ PER_GENOME = ['health', 'carrier', 'pgx', 'traits', 'haplogroups', 'ancestry', '
 FAMILY = ['family']
 
 
-def _mod(name):
+def _mod(name: str) -> ModuleType | None:
     """Import a feature module; a missing or broken module must not block the others."""
     try:
         return importlib.import_module(f'.{name}', __package__)
@@ -32,7 +35,7 @@ for _n in PER_GENOME + FAMILY + ['explorer']:  # explorer has KB tables but no p
         kb.EXTRA_STEPS.append((_n, _m.kb_step))
 
 
-def _timed(fn, *args):
+def _timed(fn: Callable[..., dict[str, Any]], *args: Any) -> dict[str, Any]:
     t = time.time()
     try:
         out = fn(*args)
@@ -43,7 +46,7 @@ def _timed(fn, *args):
     return out
 
 
-def run_all(g, only=None):
+def run_all(g: core.Genome, only: Collection[str] | None = None) -> None:
     if not only:  # partial re-runs leave the status alone (several may run at once)
         g.meta['status'] = 'analysing'
         g.save()
@@ -58,7 +61,7 @@ def run_all(g, only=None):
         g.save()
 
 
-def run_family(only=None):
+def run_family(only: Collection[str] | None = None) -> None:
     import fcntl
     import json
     (core.DATA / 'family').mkdir(parents=True, exist_ok=True)

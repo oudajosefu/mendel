@@ -34,6 +34,7 @@ import json
 import math
 import os
 import re
+import sqlite3
 import statistics
 import struct
 import tempfile
@@ -43,8 +44,10 @@ import urllib.parse
 import urllib.request
 import zlib
 from collections import Counter
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any, cast
 
 from . import core, kb
 
@@ -63,16 +66,18 @@ BGZF = bytes.fromhex('1f8b08040000000000ff060042430200')  # BGZF block header (h
 INFO = {k: re.compile(rb'(?:^|;)' + k.encode() + rb'=([^;]*)') for k in ('AF', 'AF_mid', 'AN_mid', 'AF_nfe', 'AN_nfe')}
 RISK_LABELS = ((0.5, 'much lower than average'), (0.8, 'lower than average'), (1.25, 'about average'),
                (2.0, 'higher than average'), (math.inf, 'much higher than average'))
+Row = tuple[str, int | None, str, list[str], float, float | None]  # a scoring-file row, see _parse()
+Table = dict[core.Site, tuple[bool, float, dict[str, float], dict[str, int]]]  # a score's sites, see _table()
 
 
 @functools.cache
-def catalog():
+def catalog() -> dict[str, Any]:
     return json.loads(CATALOG.read_text())
 
 
 # ---------- knowledge base: download, harmonise, population frequencies ----------
 
-def kb_step(db):
+def kb_step(db: sqlite3.Connection) -> None:
     """Download and check every score, harmonise it to our reference, attach gnomAD frequencies."""
     built = []
     for s in catalog()['scores']:
@@ -93,7 +98,7 @@ def kb_step(db):
         db.executemany('INSERT INTO prs_sites VALUES (?,?,?,?,?,?,?,?,?,?,?)', [(sid, *x) for x in sites])
 
 
-def _download(sid):
+def _download(sid: str) -> Path:
     """GRCh38 harmonised scoring file, verified against the catalogue's md5."""
     url = PGS.format(sid)
     path = kb.fetch(url, DIR / url.rsplit('/', 1)[1])
@@ -105,7 +110,7 @@ def _download(sid):
     return path
 
 
-def _parse(path):
+def _parse(path: Path) -> tuple[str | None, list[Row]]:
     """(HmPOS date, rows) with rows = (chrom, pos, effect, [other alleles], weight, effect allele frequency)."""
     hdr, rows, hm_date = None, [], None
     with gzip.open(path, 'rt') as f:
@@ -129,7 +134,8 @@ def _parse(path):
     return hm_date, rows
 
 
-def _harmonise(sid, rows):
+def _harmonise(sid: str, rows: Sequence[Row]) -> tuple[list[tuple[str, int, str, str, int, float, float, int, float, int]],
+                                                       Counter[str], int]:
     """(usable sites (chrom, pos, ref, alt, effect_is_alt, weight, af_mid, an_mid, af_nfe, an_nfe), drop counts,
     number of non-palindromic SNVs read on the reverse strand).
 
@@ -175,7 +181,7 @@ def _harmonise(sid, rows):
     return out, dropped, flips
 
 
-def _candidates(rows):
+def _candidates(rows: Sequence[Row]) -> dict[int, list[tuple[str, int, str, str, bool, bool]]]:
     """{row: [(chrom, pos, ref, alt, effect_is_alt, complemented)]} readings consistent with the reference.
 
     SNVs: forward strand first, else complemented; palindromic SNVs also get the complemented reading when the
@@ -188,6 +194,7 @@ def _candidates(rows):
     out = {}
     for i, (a, b) in span.items():
         c, p, ea, oas, w, eaf = rows[i]
+        assert p is not None  # span holds only rows with a position
         seq = seqs[f'{c}:{a}-{b}']
         if len(ea) == 1 and all(len(o) == 1 for o in oas):
             pal = len(oas) == 1 and oas[0] == ea.translate(COMP)
@@ -199,7 +206,8 @@ def _candidates(rows):
     return out
 
 
-def _snv(c, p, ref, ea, oas, both=False):
+def _snv(c: str, p: int, ref: str, ea: str, oas: list[str],
+         both: bool = False) -> list[tuple[str, int, str, str, bool, bool]]:
     out = []
     for flip in (False, True):
         e, os_ = (ea.translate(COMP), [o.translate(COMP) for o in oas]) if flip else (ea, oas)
@@ -212,7 +220,7 @@ def _snv(c, p, ref, ea, oas, both=False):
     return out
 
 
-def _refseqs(regions):
+def _refseqs(regions: Iterable[tuple[str, int, int]]) -> dict[str, str]:
     """Reference bases for many (chrom, start, end) regions in one samtools call, keyed 'chrom:start-end'."""
     with tempfile.NamedTemporaryFile('w', suffix='.txt', delete=False) as t:
         t.write(''.join(f'{c}:{a}-{b}\n' for c, a, b in regions))
@@ -222,13 +230,14 @@ def _refseqs(regions):
             if ln.startswith('>'):
                 cur = out.setdefault(ln[1:], [])
             else:
+                assert cur is not None  # faidx output starts with a '>' header
                 cur.append(ln.upper())
     finally:
         os.unlink(t.name)
     return {k: ''.join(v) for k, v in out.items()}
 
 
-def _normalise(sites):
+def _normalise(sites: Mapping[str, tuple[str, int, str, str, *tuple[Any, ...]]]) -> dict[str, core.Site]:
     """{key: (chrom, pos, ref, alt)} left-aligned and trimmed by bcftools norm, as in ingest; REF mismatches drop."""
     with tempfile.NamedTemporaryFile('w', suffix='.vcf', delete=False) as t:
         t.write('##fileformat=VCFv4.2\n' + ''.join(f'##contig=<ID={c}>\n' for c in core.CHROMS) +
@@ -246,7 +255,7 @@ def _normalise(sites):
     return out
 
 
-def _gnomad(sid, positions):
+def _gnomad(sid: str, positions: set[tuple[str, int]]) -> dict[core.Site, tuple[str, float, float, int, float, int]]:
     """{(chrom, pos, ref, alt): (filter, AF, AF_mid, AN_mid, AF_nfe, AN_nfe)} at the given positions, cached in
     resources/prs/<id>.af.tsv.gz. Only the published score's positions are requested, never a genome's."""
     cache = DIR / f'{sid}.af.tsv.gz'
@@ -268,7 +277,7 @@ def _gnomad(sid, positions):
             for c, p, r, a, flt, af, afm, anm, afn, ann in recs if a != '.'}
 
 
-def _record(c, ln):
+def _record(c: str, ln: bytes) -> list[str]:
     f = ln.split(b'\t', 8)
     vals = [m.group(1).decode() if (m := rx.search(f[7])) else '.' for rx in INFO.values()]
     return [c, f[1].decode(), f[3].decode(), f[4].decode(), f[6].decode(), *vals]
@@ -282,7 +291,7 @@ def _record(c, ln):
 _tls = threading.local()
 
 
-def _remote_records(positions, threads=12):
+def _remote_records(positions: list[tuple[str, int]], threads: int = 12) -> dict[tuple[str, int], list[list[str]]]:
     """{(chrom, pos): [record fields of each gnomAD genome VCF line with POS == pos]}."""
     idx, out = {}, {}
     for c in sorted({c for c, _ in positions}, key=CHROMS.index):
@@ -297,7 +306,7 @@ def _remote_records(positions, threads=12):
     return out
 
 
-def _linear_index(tbi):
+def _linear_index(tbi: bytes) -> tuple[int, ...]:
     """Linear index (virtual offsets per 16 kb window) of the single contig in a .tbi."""
     d = gzip.decompress(tbi)
     assert d[:4] == b'TBI\x01' and struct.unpack_from('<i', d, 4)[0] == 1, 'expected a one-contig tabix index'
@@ -310,7 +319,7 @@ def _linear_index(tbi):
     return struct.unpack_from(f'<{n}Q', d, o + 4)
 
 
-def _get(url, start, n):
+def _get(url: str, start: int, n: int) -> bytes:
     """Bytes [start, start + n) of a local or remote file (per-thread keep-alive HTTPS)."""
     if not url.startswith('https://'):
         with open(url, 'rb') as f:
@@ -335,9 +344,10 @@ def _get(url, start, n):
             if attempt == 5:
                 raise
             time.sleep(2 ** attempt)
+    raise AssertionError('unreachable')  # the last attempt returns or re-raises
 
 
-def _lines(url, off, skip=None, chunk=1 << 16):
+def _lines(url: str, off: int, skip: int | None = None, chunk: int = 1 << 16) -> Iterator[bytes]:
     """Complete lines from the first BGZF block at or after compressed offset `off`. The partial first line is
     dropped, unless `skip` gives the line start inside that block (from a tabix virtual offset)."""
     rest, drop = b'', skip is None
@@ -366,7 +376,7 @@ def _lines(url, off, skip=None, chunk=1 << 16):
             drop = 0
 
 
-def _at(url, ioff, pos):
+def _at(url: str, ioff: Sequence[int], pos: int) -> list[bytes]:
     """VCF lines with POS == pos: interpolate/bisect on compressed offsets inside pos's tabix window."""
     w = (pos - 1) >> 14
     if w >= len(ioff):
@@ -400,7 +410,7 @@ KG_PED = ('https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/data_collections/1000G_250
 LD_POPS = ('CEU', 'GBR', 'FIN', 'IBS', 'TSI', 'GIH', 'PJL', 'BEB', 'STU', 'ITU')  # EUR + SAS: LD closest to MID
 
 
-def _blocks(table):
+def _blocks(table: Iterable[core.Site]) -> list[list[core.Site]]:
     """Autosomal sites grouped into LD blocks (consecutive sites less than 1 Mb apart)."""
     out = []
     for s in sorted((s for s in table if s[0] in core.AUTOSOMES), key=lambda s: (int(s[0]), s[1])):
@@ -410,7 +420,7 @@ def _blocks(table):
     return out
 
 
-def ld_inflation(sid, max_blocks=50, threads=12):
+def ld_inflation(sid: str, max_blocks: int = 50, threads: int = 12) -> dict[str, float]:
     """Real / independent-sites variance of a score, from phased 1000 Genomes 30x genotypes of unrelated EUR and SAS
     founders (there is no public Middle Eastern genotype panel): 1 + (share of the analytic MID variance in blocks of
     2+ sites) x (within-block covariance / within-block variance, averaged over populations), over up to max_blocks
@@ -434,7 +444,7 @@ def ld_inflation(sid, max_blocks=50, threads=12):
         with urllib.request.urlopen(KG.format(c) + '.tbi', timeout=120) as r:
             idx[c] = _linear_index(r.read())
 
-    def alt_counts(s):
+    def alt_counts(s: core.Site) -> list[int] | None:
         for ln in _at(KG.format(s[0]), idx[s[0]], s[1]):
             f = ln.split(b'\t')
             if (f[3].decode(), f[4].decode()) == s[2:]:
@@ -445,7 +455,7 @@ def ld_inflation(sid, max_blocks=50, threads=12):
         gt = dict(zip(sites, ex.map(alt_counts, sites)))
     parts = []  # per block, per population: (covariance part, independent-sites part) of the block's variance
     for b in pick:
-        xs = [(gt[s], t[s][1] if t[s][0] else -t[s][1]) for s in b if gt[s]]
+        xs = [(cast(list[int], gt[s]), t[s][1] if t[s][0] else -t[s][1]) for s in b if gt[s]]  # filtered: never None
         row = []
         for ix in cols:
             total = [sum(w * d[i] for d, w in xs) for i in ix]
@@ -463,7 +473,7 @@ def ld_inflation(sid, max_blocks=50, threads=12):
 # ---------- scoring (also used by the couple module) ----------
 
 @functools.cache
-def _table(sid):
+def _table(sid: str) -> Table:
     """site -> (effect_is_alt, weight, {group: ALT frequency}, {group: allele number})."""
     rows = kb.connect().execute('SELECT * FROM prs_sites WHERE score=?', (sid,)).fetchall()
     if not rows:
@@ -473,23 +483,25 @@ def _table(sid):
 
 
 @functools.cache
-def _meta(sid):
+def _meta(sid: str) -> dict[str, Any]:
     r = kb.connect().execute('SELECT * FROM prs_scores WHERE id=?', (sid,)).fetchone()
     return {**dict(r), 'dropped': json.loads(r['dropped'])}
 
 
-def load(score_id):
+def load(score_id: str) -> list[tuple[core.Site, bool, float]]:
     """[(site, effect_is_alt, weight)]: GRCh38 normalised sites (chrom, pos, ref, alt) of a score."""
     return [(s, e, w) for s, (e, w, _, _) in _table(score_id).items()]
 
 
-def score_dosages(score_id, dosages, ploidy=None):
+def score_dosages(score_id: str, dosages: Mapping[core.Site, int | None],
+                  ploidy: Callable[[str, int], int] | None = None) -> float:
     """Raw score from {site: copies of the ALT allele}; None or absent sites are skipped.
     ploidy(chrom, pos) gives copies per site (default 2; pass Genome.ploidy for X in men)."""
     return _raw(_table(score_id), dosages, ploidy)
 
 
-def reference(score_id, sites=None, ploidy=None, group='mid'):
+def reference(score_id: str, sites: Iterable[core.Site] | None = None, ploidy: Callable[[str, int], int] | None = None,
+              group: str = 'mid') -> dict[str, Any]:
     """{'group', 'mean', 'sd', 'se', 'ld'} of the score in a gnomAD group ('mid' or 'nfe') under Hardy-Weinberg, with
     the SD widened by the score's linkage-disequilibrium variance factor `ld`, over `sites` (default all; use the
     sites you scored); se = uncertainty of the mean from the finite gnomAD sample. Linked sites are also inherited
@@ -499,19 +511,21 @@ def reference(score_id, sites=None, ploidy=None, group='mid'):
     return {'group': group, 'mean': m, 'sd': sd, 'se': se, 'ld': ld}
 
 
-def _ld(sid):
+def _ld(sid: str) -> float:
     """Variance inflation from correlated sites (curated `ld.ratio` in prs_scores.json, from ld_inflation())."""
     return next((s.get('ld') or {} for s in catalog()['scores'] if s['id'] == sid), {}).get('ratio', 1.0)
 
 
-def zscore(score_id, dosages, ploidy=None, group='mid'):
+def zscore(score_id: str, dosages: Mapping[core.Site, int | None], ploidy: Callable[[str, int], int] | None = None,
+           group: str = 'mid') -> float:
     """z of {site: copies of the ALT allele} against the analytic reference over the same (non-None) sites."""
     table = _table(score_id)
     ref = reference(score_id, [s for s, d in dosages.items() if d is not None and s in table], ploidy, group)
     return (score_dosages(score_id, dosages, ploidy) - ref['mean']) / ref['sd']
 
 
-def _raw(table, dosages, ploidy=None):
+def _raw(table: Table, dosages: Mapping[core.Site, int | None],
+         ploidy: Callable[[str, int], int] | None = None) -> float:
     # ponytail: men's non-PAR X sites count 0/1 copies (true allele count); scores fitted with 0/2 coding are
     # under-weighted there (3 prostate sites). Upgrade path: a per-score X coding field in prs_scores.json.
     raw = 0.0
@@ -522,7 +536,8 @@ def _raw(table, dosages, ploidy=None):
     return raw
 
 
-def _stats(table, sites=None, ploidy=None, ld=1.0):
+def _stats(table: Table, sites: Iterable[core.Site] | None = None, ploidy: Callable[[str, int], int] | None = None,
+           ld: float = 1.0) -> dict[str, tuple[float, float, float]]:
     # ponytail: analytic Hardy-Weinberg reference from gnomAD frequencies; correlated sites are handled by one
     # variance-inflation factor per score measured in 1000 Genomes EUR+SAS (ld_inflation), not in Middle Eastern
     # genomes, and substructure is ignored. Upgrade path: score a genotype panel with Middle Eastern samples
@@ -541,7 +556,7 @@ def _stats(table, sites=None, ploidy=None, ld=1.0):
     return out
 
 
-def _certified(call, effect_is_alt):
+def _certified(call: Mapping[str, Any], effect_is_alt: bool) -> int | None:
     """ALT dosage of a certified call, else None: PASS (or unfiltered '.') variant calls and reference blocks, both
     with depth >= MIN_DP when a depth is given (the same rule for both, so missingness does not depend on the
     genotype); a different allele at the site counts as 0 copies only when the effect allele is ALT."""
@@ -553,7 +568,7 @@ def _certified(call, effect_is_alt):
     return 0 if call['state'] == 'other' and effect_is_alt else None
 
 
-def risk(z, odds_ratio, baseline):
+def risk(z: float, odds_ratio: float, baseline: float) -> float:
     """Absolute risk at score z: logistic in z with the given OR per SD, calibrated so that the population
     average (z ~ N(0, 1)) equals the baseline risk."""
     b, lo, hi = math.log(odds_ratio), -30.0, 30.0
@@ -567,7 +582,7 @@ def risk(z, odds_ratio, baseline):
 _GRID = [(i / 20, statistics.NormalDist().pdf(i / 20) / 20) for i in range(-160, 161)]
 
 
-def run(g):
+def run(g: core.Genome) -> dict[str, Any]:
     tables = {s['id']: _table(s['id']) for s in catalog()['scores']}
     calls = g.genotypes({x for t in tables.values() for x in t}, min_dp=MIN_DP) if g.meta.get('gvcf') else {}
     states = Counter(c['state'] for c in calls.values())
@@ -604,7 +619,8 @@ def run(g):
             'scores': scores, 'items': scores, 'limitations': LIMITATIONS, 'sources': SOURCES}
 
 
-def _closest_group(g, tables, calls):
+def _closest_group(g: core.Genome, tables: dict[str, Table],
+                   calls: Mapping[core.Site, Mapping[str, Any]]) -> tuple[str, float, int, float | None]:
     """(gnomAD group with the higher genotype likelihood (HWE) over all called score sites, log-likelihood ratio
     MID vs NFE, sites, fit z: observed vs expected autosomal genotype log-likelihood under that group, ~0 for a
     member of it, about -7 for a Middle Eastern genome against European frequencies or the reverse)."""
@@ -625,12 +641,13 @@ def _closest_group(g, tables, calls):
                     m = sum(a * b for a, b in zip(probs, lg))
                     fit[grp][0] += lg[d] - m
                     fit[grp][1] += sum(a * b * b for a, b in zip(probs, lg)) - m * m
-    best = max(GROUPS, key=ll.get)
+    best = max(GROUPS, key=ll.__getitem__)
     fit_z = round(fit[best][0] / math.sqrt(fit[best][1]), 1) if fit[best][1] else None
     return best, round(ll['mid'] - ll['nfe'], 1), len(seen), fit_z
 
 
-def _score(g, s, table, calls, group):
+def _score(g: core.Genome, s: dict[str, Any], table: Table, calls: Mapping[core.Site, Mapping[str, Any]],
+           group: str) -> dict[str, Any]:
     """One score's result item."""
     dos = {x: d for x, (e, *_) in table.items() if (d := _certified(calls[x], e)) is not None}
     meta, ld = _meta(s['id']), _ld(s['id'])
@@ -651,13 +668,15 @@ def _score(g, s, table, calls, group):
     if not assessed:
         text = (f"Not assessed: only {coverage_var:.0%} of this score's population variation was confidently called "
                 "in this genome.")
-    elif s['kind'] == 'quantitative':
-        band = 'higher than most people' if z[group] > 1 else 'lower than most people' if z[group] < -1 else 'typical'
+    elif s['kind'] == 'quantitative':  # assessed, so z[group] is a number (its SD is positive)
+        band = 'higher than most people' if cast(float, z[group]) > 1 else \
+            'lower than most people' if cast(float, z[group]) < -1 else 'typical'
         text = (f"Your genetic score for {outcome} is higher than about {pct[group]:.0f}% of the "
                 f"{GROUPS[group]} reference. A tendency only; it does not predict your measured value.")
     elif applicable:
+        assert z_missing is not None  # assessed
         base = s['baseline'].get(g.sex) or statistics.mean(v for k, v in s['baseline'].items() if k in ('male', 'female'))
-        point = 100 * risk(z[group], s['or_per_sd'], base)
+        point = 100 * risk(cast(float, z[group]), s['or_per_sd'], base)
         # plausible range: either reference group, uncalled sites, the small MID sample, and the spread of published
         # per-SD effects (risk is monotonic in z and in the OR, so the corners bound it)
         zz = [v for v in z.values() if v is not None]
@@ -730,7 +749,7 @@ SOURCES = [
 
 # ---------- family sanity check ----------
 
-def family_check(fam=None):
+def family_check(fam: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Children vs mid-parent for every score, on autosomal sites certified in the whole trio.
 
     diff_sd = (child - mid-parent) / population SD (expected spread sqrt(1/2)); mendel_z divides by the
@@ -750,13 +769,13 @@ def family_check(fam=None):
             for x, (e, w, af, an) in tables[s['id']].items():
                 d = [_certified(calls[gid][x], e) for gid in ids] if x in sites else [None]
                 if None not in d:
-                    rows.append((w if e else -w, d, af['mid'] if e else 1 - af['mid']))
+                    rows.append((w if e else -w, cast(list[int], d), af['mid'] if e else 1 - af['mid']))
             out.append({'child': ids[0], 'father': ids[1], 'mother': ids[2], 'score': s['id'], 'trait': s['trait'],
                         'sites': len(rows), **_trio(rows, _ld(s['id']))})
     return out
 
 
-def _trio(rows, ld=1.0):
+def _trio(rows: Sequence[tuple[float, Sequence[int], float]], ld: float = 1.0) -> dict[str, Any]:
     """rows of (weight on ALT dosage, [child, father, mother] ALT dosages, effect allele frequency)."""
     delta = sum(w * (c - (f + m) / 2) for w, (c, f, m), p in rows)
     ms = ld * sum(w * w * ((f == 1) + (m == 1)) / 4 for w, (c, f, m), p in rows)
@@ -771,12 +790,12 @@ _ALLELES = {0: (0,), 1: (0, 1), 2: (1,)}
 
 # ---------- self-check: python3 -m mendel.prs ----------
 
-def _selfcheck():
+def _selfcheck() -> bool:
     import random
     import subprocess
     results = []
 
-    def check(name, fn):
+    def check(name: str, fn: Callable[[], str | None]) -> None:
         try:
             detail = fn()
             results.append(True)
@@ -785,7 +804,7 @@ def _selfcheck():
             results.append(False)
             print(f'FAIL {name}: {type(e).__name__}: {e}')
 
-    def orientation():
+    def orientation() -> None:
         assert core.refseq('1', 1000079) == 'A'  # rs3128113 A>G (GRCh38)
         assert _snv('1', 1000079, 'A', 'A', ['G']) == [('1', 1000079, 'A', 'G', False, False)]
         assert _snv('1', 1000079, 'A', 'G', ['A']) == [('1', 1000079, 'A', 'G', True, False)]
@@ -796,14 +815,14 @@ def _selfcheck():
                                                                   ('1', 1000079, 'A', 'T', True, True)]
         assert {x[3] for x in _snv('1', 1000079, 'A', 'A', [])} == {'C', 'G', 'T'}
 
-    def indel_normalisation():
+    def indel_normalisation() -> None:
         assert core.refseq('1', 109655507, 109655513) == 'CAAAAAA'  # PGS000004 C/CAAA in an A6 run
         cands = _candidates([('1', 109655507, 'C', ['CAAA'], 0.1, None)])[0]
         assert {(r, a, e) for c, p, r, a, e, f in cands} == {('C', 'CAAA', False), ('CAAA', 'C', True)}
         n = _normalise({'shifted': ('1', 109655510, 'A', 'AAAA'), 'bad': ('1', 109655510, 'G', 'GA')})
         assert n == {'shifted': ('1', 109655507, 'C', 'CAAA')}, n
 
-    def bgzf_reader():
+    def bgzf_reader() -> str:
         d = Path(tempfile.mkdtemp())
         try:
             rnd = random.Random(7)
@@ -837,7 +856,7 @@ def _selfcheck():
                 f.unlink()
             d.rmdir()
 
-    def toy_scoring():
+    def toy_scoring() -> None:
         t = {('1', 10, 'A', 'G'): (True, 0.5, {'mid': 0.2, 'nfe': 0.4}, {'mid': 300, 'nfe': 60000}),
              ('2', 20, 'C', 'T'): (False, -1.0, {'mid': 0.5, 'nfe': 0.1}, {'mid': 300, 'nfe': 60000}),
              ('X', 30, 'G', 'A'): (True, 2.0, {'mid': 0.3, 'nfe': 0.3}, {'mid': 300, 'nfe': 60000})}
@@ -858,16 +877,16 @@ def _selfcheck():
         assert _certified({'state': 'ref', 'filter': 'PASS', 'dosage': 0, 'dp': 0}, True) is None
         assert abs(_stats(t, None, male, 1.5)['mid'][1] ** 2 - 1.5 * st['mid'][1] ** 2) < 1e-12  # LD factor
 
-    def edge_cases():
+    def edge_cases() -> str:
         class Stub:  # a genome with nothing called, and a man with one X site
             sex, ploidy = 'male', staticmethod(lambda c, p: 1 if c == 'X' else 2)
         s = next(x for x in catalog()['scores'] if x['id'] == 'PGS000662')
         t = _table(s['id'])
-        item = _score(Stub(), s, t, {x: {'state': 'nocall', 'dosage': None} for x in t}, 'mid')
+        item = _score(cast(core.Genome, Stub()), s, t, {x: {'state': 'nocall', 'dosage': None} for x in t}, 'mid')
         assert not item['assessed'] and item['z_mid'] is None and item['band'] is None and item['risk'] is None, item
         assert item['interpretation'].startswith('Not assessed'), item['interpretation']
         ok = {x: {'state': 'ref', 'dosage': 0, 'filter': 'PASS', 'dp': 30} for x in t}
-        item = _score(Stub(), s, t, ok, 'mid')
+        item = _score(cast(core.Genome, Stub()), s, t, ok, 'mid')
         assert item['assessed'] and item['risk'] and item['band'], item
         x_sites = [x for x in t if x[0] == 'X']
         hom_ref = sum(w for x in x_sites for e, w, *_ in [t[x]] if not e)  # men carry 1 copy of each X allele
@@ -879,20 +898,21 @@ def _selfcheck():
                    for x, (e, w, af, an) in sites.items()}
             calls = {x: {'state': 'alt' if sim.get(x) else 'ref', 'dosage': sim.get(x), 'filter': 'PASS', 'dp': 30}
                      for tb in tables.values() for x in tb}
-            fits.append(_closest_group(Stub(), {k: {x: v for x, v in tb.items() if x in sites}
-                                                for k, tb in tables.items()}, calls))
+            fits.append(_closest_group(cast(core.Genome, Stub()), {k: {x: v for x, v in tb.items() if x in sites}
+                                                                  for k, tb in tables.items()}, calls))
         assert fits[0][0] == 'mid' and abs(fits[0][3]) < 3 and fits[1][3] < -15, fits
 
         class NoBlocks(Stub):  # a gVCF whose reference blocks are missing or not recognised: only ALT calls
             meta = {'gvcf': True}
 
-            def genotypes(self, sites, min_dp=0):
+            def genotypes(self, sites: Iterable[core.Site], min_dp: int = 0) -> dict[core.Site, dict[str, Any]]:
                 return {x: {'state': 'alt', 'dosage': 1, 'filter': 'PASS', 'dp': 30} for x in sites}
-        assert run(NoBlocks())['scores'] == [] and run(type('VCF', (Stub,), {'meta': {}})())['scores'] == []
+        assert run(cast(core.Genome, NoBlocks()))['scores'] == [] and \
+            run(cast(core.Genome, type('VCF', (Stub,), {'meta': {}})()))['scores'] == []
         return (f"empty genome -> not assessed; {len(x_sites)} X sites scored as one copy in men; ancestry fit z "
                 f"{fits[0][3]} (simulated MID) vs {fits[1][3]} (mismatched); no blocks -> not assessed")
 
-    def simulated_population():
+    def simulated_population() -> str:
         t = _table('PGS000868')
         rnd = random.Random(3)
         st = _stats(t)['mid']
@@ -904,7 +924,7 @@ def _selfcheck():
         assert abs(m) < 0.08 and 0.93 < sd < 1.07, (m, sd)
         return f'HWE simulation z mean {m:+.3f}, sd {sd:.3f}'
 
-    def simulated_trios():
+    def simulated_trios() -> str:
         t = list(_table('PGS000004').values())
         rnd = random.Random(5)
         zs = []
@@ -920,14 +940,14 @@ def _selfcheck():
         assert abs(m) < 0.08 and 0.93 < sd < 1.07, (m, sd)
         return f'child - mid-parent: mendel_z mean {m:+.3f}, sd {sd:.3f}'
 
-    def risk_band():
+    def risk_band() -> str:
         for odds, base in ((1.61, 0.13), (2.04, 0.132), (1.21, 0.2)):
             avg = sum(wt * risk(x, odds, base) for x, wt in _GRID)
             assert abs(avg - base) < 1e-4, (odds, base, avg)
             assert risk(-1, odds, base) < risk(0, odds, base) < base < risk(1, odds, base)
         return f'top 5% (z=1.645) breast: {100 * risk(1.645, 1.61, 0.13):.1f}% vs 13.0% average'
 
-    def kb_sites():
+    def kb_sites() -> str:
         rows = []
         for s in catalog()['scores']:
             m = _meta(s['id'])
@@ -953,7 +973,7 @@ def _selfcheck():
         return ('; '.join(rows) + '; 150 random REF alleles match the reference; API shapes ok; LD variance factors ' +
                 ', '.join(f"{k} {v['ratio']:.2f}" for k, v in lds.items()))
 
-    def frequencies_agree():
+    def frequencies_agree() -> str:
         out = []
         for sid in ('PGS000004', 'PGS000115', 'PGS000662', 'PGS002280'):
             hm, rows = _parse(DIR / Path(PGS.format(sid)).name)
@@ -971,7 +991,7 @@ def _selfcheck():
             out.append(f'{sid} r={r:.3f} (n={len(xs)})')
         return 'file vs gnomAD NFE effect-allele frequency: ' + ', '.join(out)
 
-    def genome_results():
+    def genome_results() -> str:
         out = []
         for g in core.genomes():
             res = g.result('prs')
@@ -992,7 +1012,7 @@ def _selfcheck():
         assert out, 'no analysed genomes'
         return '; '.join(out)
 
-    def family():
+    def family() -> str:
         rows = family_check()
         if not rows:
             return 'skipped: no trio among the imported genomes'

@@ -29,8 +29,11 @@ import itertools
 import json
 import os
 import re
+import sqlite3
 import tempfile
+from collections.abc import Container, Iterable, Mapping, Sequence
 from pathlib import Path
+from typing import Any, Never, cast
 
 from . import core, kb, variants
 
@@ -56,22 +59,22 @@ ACTION = {'finding': 'Confirm in an accredited clinical laboratory (CLIA/CAP or 
 
 
 @functools.cache
-def sf():
+def sf() -> dict[str, Any]:
     """The ACMG SF list with per-gene rules and the ClinGen BA1 exceptions (mendel/data/acmg_sf.json)."""
     return json.loads((HERE / 'acmg_sf.json').read_text())
 
 
 @functools.cache
-def panels():
+def panels() -> list[dict[str, Any]]:
     """Curated risk-allele panels (mendel/data/risk_alleles.json)."""
     return json.loads((HERE / 'risk_alleles.json').read_text())['panels']
 
 
-def key(v):
+def key(v: dict[str, Any]) -> core.Site:
     return v['chrom'], v['pos'], v['ref'], v['alt']
 
 
-def run(g):
+def run(g: core.Genome) -> dict[str, Any]:
     genes = {x['symbol']: x for x in sf()['genes']}
     if not (CLINVAR.exists() and g.meta.get('normalise', {}).get('clinvar')):
         msg = 'Not assessed: this genome has no ClinVar annotation (run `python3 -m mendel setup`, then re-import it).'
@@ -110,7 +113,7 @@ def run(g):
             'sources': sources(), 'sf_version': '3.3', 'clinvar_version': clinvar_version()}
 
 
-def mixed(v):
+def mixed(v: dict[str, Any]) -> None:
     """A one-copy (male X/Y) call with many reference reads is not a clean hemizygous call: flag it, lower confidence."""
     ad = v.get('ad') or []
     if v['zygosity'] == 'hemi' and v['chrom'] in ('X', 'Y') and len(ad) == 2 and None not in ad and sum(ad):
@@ -121,7 +124,7 @@ def mixed(v):
             v['confidence'] = 'low'
 
 
-def clinvar_extra(vs):
+def clinvar_extra(vs: list[dict[str, Any]]) -> dict[core.Site, dict[str, Any]]:
     """Legacy population frequencies, conflict breakdown and genes of the ClinVar records matching vs exactly."""
     want, out = {key(v) for v in vs}, {}
     if not want:
@@ -142,7 +145,8 @@ def clinvar_extra(vs):
     return out
 
 
-def classify(gene, calls, exceptions=frozenset()):
+def classify(gene: dict[str, Any], calls: list[dict[str, Any]], exceptions: Container[core.Site] = frozenset()
+             ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     """Gate one SF gene's ClinVar calls and apply its SF rule -> (findings, possible, advanced)."""
     tiers, gated, adv = {}, [], []
     for v in calls:
@@ -158,7 +162,8 @@ def classify(gene, calls, exceptions=frozenset()):
     return [r for r in res if r['tier'] == 'finding'], [r for r in res if r['tier'] == 'possible'], adv
 
 
-def gate(v, gene, exceptions):
+def gate(v: dict[str, Any], gene: dict[str, Any],
+         exceptions: Container[core.Site]) -> tuple[str | None, str | None, list[str]]:
     """Consumer tier of one call after evidence, label and frequency checks -> (tier|None, reason, flags)."""
     c, af, flags = v['clinvar'], (v.get('af') or {}).get('max'), []
     if not c['plp']:
@@ -183,22 +188,23 @@ def gate(v, gene, exceptions):
     return tier, None, flags
 
 
-def truncating(v):
+def truncating(v: dict[str, Any]) -> bool:
     return any(t in (v['consequence'] or '') for t in TRUNCATING)
 
 
-def by_condition(gene, v):
+def by_condition(gene: dict[str, Any], v: dict[str, Any]) -> bool:
     """True when the gene's SF rule turns on the disease ClinVar names (RYR1: malignant hyperthermia; LMNA missense:
     cardiac disease, as SF v3.3 footnote e excludes only missense variants never linked to it)."""
     return gene['rule'] == 'ryr1_mh_only' or (gene['rule'] == 'lmna_cardiac' and 'missense' in (v['consequence'] or ''))
 
 
-def vague(v):
+def vague(v: dict[str, Any]) -> bool:
     """ClinVar names no specific disease (only e.g. 'not provided' or 'RYR1-related disorder')."""
     return all(VAGUE.fullmatch(c.strip()) for c in v['clinvar']['conditions'].split(';') if c.strip())
 
 
-def apply_rule(gene, calls):
+def apply_rule(gene: dict[str, Any], calls: list[dict[str, Any]]
+               ) -> tuple[list[list[dict[str, Any]]], list[tuple[dict[str, Any], str | None]]]:
     """The gene's SF reporting rule -> (units, excluded): a unit is the call(s) making one reportable result,
     excluded holds (call, reason)."""
     rule = gene['rule']
@@ -222,7 +228,7 @@ def apply_rule(gene, calls):
     return units, [(v, why) for v in het]
 
 
-def phase(calls):
+def phase(calls: list[dict[str, Any]]) -> str:
     """cis/trans from the parental origin of a trio child's heterozygous variants, else unknown."""
     # ponytail: parents are not phased from their children's transmissions; upgrade: transmission-based phasing
     o = {v.get('origin') for v in calls}
@@ -231,7 +237,8 @@ def phase(calls):
     return 'unknown'
 
 
-def result(gene, calls, tiers):
+def result(gene: dict[str, Any], calls: list[dict[str, Any]],
+           tiers: dict[core.Site, tuple[str, list[str]]]) -> dict[str, Any]:
     """One reportable gene-level result from the call(s) that make it."""
     tier = 'finding' if all(tiers[key(v)][0] == 'finding' for v in calls) else 'possible'
     flags = [f for v in calls for f in tiers[key(v)][1]]
@@ -251,11 +258,11 @@ def result(gene, calls, tiers):
             'variants': calls, 'confidence': conf, 'flags': flags, 'action': ACTION[tier], 'note': gene.get('note')}
 
 
-def _advanced(v, gene, reason):
+def _advanced(v: dict[str, Any], gene: dict[str, Any], reason: str | None) -> dict[str, Any]:
     return v | {'sf_gene': gene['symbol'], 'category': gene['category'], 'sensitive': gene['sensitive'], 'reason': reason}
 
 
-def _trio(g):
+def _trio(g: core.Genome) -> tuple[core.Genome, core.Genome] | None:
     """(father, mother) Genomes when g is the child of a trio found by the family analysis."""
     p = core.DATA / 'family' / 'family.json'
     if p.exists():
@@ -265,7 +272,7 @@ def _trio(g):
     return None
 
 
-def family_check(g, vs):
+def family_check(g: core.Genome, vs: list[dict[str, Any]]) -> dict[str, Any] | None:
     """For a trio child: annotate each variant's parental origin (in place) and summarise the exceptions."""
     trio = _trio(g)
     if not trio:
@@ -282,12 +289,12 @@ def family_check(g, vs):
                     'a true new (de novo) variant is rare. Either way it needs laboratory confirmation.'}
 
 
-def passed_ref(c):
+def passed_ref(c: Mapping[str, Any]) -> bool:
     """A reference call that passed the provider's filters (a FAIL/LowQUAL 0/0 record can hide alt reads)."""
     return c['state'] == 'ref' and c.get('filter') == 'PASS'
 
 
-def origin(v, f, m):
+def origin(v: dict[str, Any], f: Mapping[str, Any], m: Mapping[str, Any]) -> str:
     """Parental origin of a child's allele (v) from the father's and mother's calls at the same site."""
     has, ref, zyg = (lambda c: c['state'] == 'alt'), passed_ref, v['zygosity']
     if zyg == 'hemi':  # a son's X and everyone's mitochondria come from the mother, a Y from the father
@@ -303,7 +310,8 @@ def origin(v, f, m):
     return 'not explained by parents' if ref(f) and ref(m) else 'parents not assessed'
 
 
-def coverage(g, genes, results):
+def coverage(g: core.Genome, genes: dict[str, dict[str, Any]],
+             results: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """Per SF gene: confidently called coding fraction, paralogous fraction, and known P/LP sites without a call."""
     cov = variants.cds_coverage(g, list(genes))
     q = (f"SELECT gene, chrom, pos, ref, alt FROM clinvar WHERE gene IN ({','.join('?' * len(genes))}) AND stars >= 1 "
@@ -334,7 +342,7 @@ def coverage(g, genes, results):
     return cov
 
 
-def risk_alleles(g):
+def risk_alleles(g: core.Genome) -> list[dict[str, Any]]:
     """Curated risk-allele genotypes with absolute-risk wording (opt-in)."""
     gt = g.genotypes([key(s) for p in panels() for s in p['sites']], MIN_DP)
     out = []
@@ -342,7 +350,7 @@ def risk_alleles(g):
         calls = [gt[key(s)] for s in p['sites']]
         # no call, another allele or a failed reference record at a site leaves the genotype open
         nocall = not all(c['state'] == 'alt' or passed_ref(c) for c in calls)
-        gtype = None if nocall else genotype(p, [c['dosage'] for c in calls])
+        gtype = None if nocall else genotype(p, cast(list[int], [c['dosage'] for c in calls]))  # all sites called
         r = p['results'].get(gtype) or {'result': 'not assessed', 'absolute_risk': None, 'action': None, 'headline':
                                         'Not assessed: ' + ('no confident call (or an unexpected allele) at one of the '
                                                             'positions.' if nocall else 'an unexpected allele '
@@ -358,7 +366,7 @@ def risk_alleles(g):
     return out
 
 
-def genotype(panel, dosages):
+def genotype(panel: dict[str, Any], dosages: Sequence[int]) -> str | None:
     """Result key of a panel from the alt-allele dosages at its sites (None if impossible)."""
     if panel['model'] == 'count':
         return '2+' if sum(dosages) > 1 else str(sum(dosages))
@@ -369,7 +377,8 @@ def genotype(panel, dosages):
     return '/'.join(alleles + ['normal'] * (2 - len(alleles))) if len(alleles) <= 2 else None
 
 
-def summary(items, possible, cov, sensitive):
+def summary(items: list[dict[str, Any]], possible: list[dict[str, Any]], cov: dict[str, dict[str, Any]],
+            sensitive: bool) -> str:
     """Plain-language counts for the SF genes inside (sensitive=True) or outside the opt-in sensitive categories. The
     default (sensitive=False) never depends on a sensitive gene, so it is safe to show before opt-in."""
     k = sum(x['sensitive'] == sensitive for x in sf()['genes'])
@@ -389,7 +398,7 @@ def summary(items, possible, cov, sensitive):
     return out
 
 
-def limitations(cov):
+def limitations(cov: dict[str, dict[str, Any]]) -> list[str]:
     partial = sorted(s for s, c in cov.items() if c['reasons'])  # by coverage alone, so it reveals no finding
     para = sorted(s for s, c in cov.items() if (c['paralog_fraction'] or 0) >= 0.1)
     return [
@@ -419,14 +428,14 @@ def limitations(cov):
 
 
 @functools.cache
-def clinvar_version():
+def clinvar_version() -> str | None:
     if not CLINVAR.exists():
         return None
     m = re.search(r'^##fileDate=(\S+)', core.run(['bcftools', 'view', '-h', CLINVAR]), re.M)
     return m and m.group(1)
 
 
-def sources():
+def sources() -> list[dict[str, Any]]:
     d = sf()
     return [{'name': 'ACMG SF v3.3 (Lee et al., Genet Med 2025)', 'version': '3.3', 'url': d['url']},
             {'name': 'ClinVar', 'version': clinvar_version(), 'url': 'https://www.ncbi.nlm.nih.gov/clinvar/'},
@@ -440,7 +449,7 @@ def sources():
              'url': 'https://pmc.ncbi.nlm.nih.gov/articles/PMC6301953/'}]
 
 
-def check_curated():
+def check_curated() -> int:
     """Every curated allele's REF must match GRCh38; returns the number checked."""
     sites = ([s for p in panels() for s in p['sites']] + sf()['ba1_exceptions']['variants'] +
              [x['variant'] for x in sf()['genes'] if 'variant' in x])
@@ -449,7 +458,7 @@ def check_curated():
     return len(sites)
 
 
-def kb_step(db):
+def kb_step(db: sqlite3.Connection) -> None:
     """health_sf: the ACMG SF v3.3 genes (for gene cards and search); also validates the curated data."""
     genes = sf()['genes']
     have = {r[0] for r in db.execute(f"SELECT symbol FROM genes WHERE symbol IN ({','.join('?' * len(genes))})",
@@ -466,35 +475,36 @@ def kb_step(db):
                      x['mim'], x.get('note')) for x in genes])
 
 
-def _float(x):
+def _float(x: str) -> float | None:
     try:
         return float(x)
     except ValueError:
         return None
 
 
-def _selfcheck():
+def _selfcheck() -> Never:
     """python3 -m mendel.health: synthetic rule cases plus sanity checks on the imported genomes."""
     G = {x['symbol']: x for x in sf()['genes']}
     c282y = key(G['HFE']['variant'])
 
-    def v(pos=100, zyg='het', stars=2, csq='stop_gained', cond='disease', af=None, origin=None, lp=False, plp=True,
-          site=None):
+    def v(pos: int = 100, zyg: str = 'het', stars: int = 2, csq: str = 'stop_gained', cond: str = 'disease',
+          af: float | None = None, origin: str | None = None, lp: bool = False, plp: bool = True,
+          site: core.Site | None = None) -> dict[str, Any]:
         chrom, p, r, a = site or ('1', pos, 'C', 'T')
         return {'chrom': chrom, 'pos': p, 'ref': r, 'alt': a, 'gene': None, 'zygosity': zyg, 'consequence': csq,
                 'af': {'max': af}, 'confidence': 'high', 'flags': [], **({'origin': origin} if origin else {}),
                 'clinvar': {'sig': 'Pathogenic', 'review': 'test', 'stars': stars, 'conditions': cond, 'plp': plp,
                             'conflicting': not plp, 'low_penetrance': lp, 'risk_factor': False}}
 
-    def n(sym, *calls, exc=frozenset()):
+    def n(sym: str, *calls: dict[str, Any], exc: Container[core.Site] = frozenset()) -> tuple[int, ...]:
         return tuple(len(x) for x in classify(G[sym], list(calls), exc))
 
-    def dominant():
+    def dominant() -> None:
         assert n('BRCA2', v()) == (1, 0, 0) and n('BRCA2', v(stars=1)) == (0, 1, 0)
         assert n('BRCA2', v(stars=0)) == (0, 0, 1) and n('BRCA2', v(plp=False)) == (0, 0, 1)
         assert n('TP53', v(lp=True)) == (0, 1, 0), 'low penetrance -> possible'
 
-    def recessive():
+    def recessive() -> None:
         assert n('MUTYH', v()) == (0, 0, 1), 'single het is a carrier'
         assert n('MUTYH', v(zyg='hom')) == (1, 0, 0)
         assert n('MUTYH', v(1, origin='paternal'), v(2, origin='maternal')) == (1, 0, 0), 'trans'
@@ -502,7 +512,7 @@ def _selfcheck():
         f, _, _ = classify(G['MUTYH'], [v(1), v(2)])
         assert f and f[0]['phase'] == 'unknown' and any('phase' in x for x in f[0]['flags'])
 
-    def gene_rules():
+    def gene_rules() -> None:
         assert n('HFE', v(zyg='hom', site=c282y)) == (1, 0, 0)
         assert n('HFE', v(site=c282y)) == (0, 0, 1) and n('HFE', v(zyg='hom')) == (0, 0, 1)
         assert n('TTN', v(csq='frameshift')) == (1, 0, 0) and n('TTN', v(csq='missense')) == (0, 0, 1)
@@ -522,27 +532,28 @@ def _selfcheck():
                                                       CLINVAR]).splitlines() if ln.split('\t')[:2] == list(c282y[2:]))
         cv = variants.clinvar(dict.fromkeys(variants.FIELDS, '.') | dict(zip(('clnsig', 'clnrevstat', 'clndn', 'clnvid'),
                                                                                rec[2:])))
+        assert cv  # the C282Y record has a CLNSIG
         assert n('HFE', v(zyg='hom', site=c282y) | {'clinvar': cv}) == (1, 0, 0), cv['sig']
         assert n('HFE', v(site=c282y) | {'clinvar': cv}) == (0, 0, 1)
 
-    def x_linked():
+    def x_linked() -> None:
         assert n('ABCD1', v(zyg='hemi')) == (1, 0, 0) and n('ABCD1', v()) == (0, 0, 1)
         assert n('ABCD1', v(1, origin='paternal'), v(2, origin='maternal')) == (1, 0, 0)
         assert n('GLA', v()) == (1, 0, 0) and n('OTC', v(zyg='hemi')) == (1, 0, 0)
-        x, y, mt = (v(zyg='hemi', site=(c, 100, 'C', 'T')) | {'ad': ad} for c, ad in
-                    (('X', [9, 4]), ('X', [0, 12]), ('MT', [9, 4])))
+        x, y, mt = (cast(dict[str, Any], v(zyg='hemi', site=(c, 100, 'C', 'T')) | {'ad': ad}) for c, ad in
+                    (('X', [9, 4]), ('X', [0, 12]), ('MT', [9, 4])))  # still variants, not dict[str, Any | list[int]]
         for z in (x, y, mt):
             mixed(z)
         assert x['confidence'] == 'low' and 'mixed reads' in x['flags'][-1], 'male X call with many ref reads'
         assert y['confidence'] == mt['confidence'] == 'high', 'clean hemizygous call; heteroplasmy is not flagged'
 
-    def frequency():
+    def frequency() -> None:
         assert n('BRCA2', v(af=0.08)) == (0, 0, 1), 'BA1 demotes'
         assert n('HFE', v(zyg='hom', site=c282y, af=0.08), exc={c282y}) == (1, 0, 0), 'BA1 exception'
         assert n('BRCA2', v(af=0.02)) == (0, 1, 0), 'dominant gene above 1% -> possible'
         assert n('MUTYH', v(zyg='hom', af=0.02)) == (1, 0, 0), 'no 1% flag for recessive genes'
 
-    def genotypes():
+    def genotypes() -> None:
         apoe, hfe, lpa = (next(p for p in panels() if p['id'] == i) for i in ('apoe', 'hfe', 'lpa'))
         assert [genotype(apoe, d) for d in ((0, 0), (1, 0), (2, 0), (1, 1), (0, 2), (2, 2))] == \
             ['e3/e3', 'e3/e4', 'e4/e4', 'e2/e4', 'e2/e2', 'rare']
@@ -554,24 +565,25 @@ def _selfcheck():
                 k = genotype(p, list(d))
                 assert k is None or k in p['results'], (p['id'], d, k)
 
-    def risk_states():
+    def risk_states() -> None:
         site = key(next(p for p in panels() if p['id'] == 'f5_leiden')['sites'][0])
 
         class Stub:  # a genome whose calls are passing reference calls except at the given sites
-            def __init__(self, at):
+            def __init__(self, at: dict[core.Site, dict[str, Any]]) -> None:
                 self.at = at
 
-            def genotypes(self, sites, min_dp=0):
+            def genotypes(self, sites: Iterable[core.Site], min_dp: int = 0) -> dict[core.Site, dict[str, Any]]:
                 return {s: self.at.get(s, {'state': 'ref', 'dosage': 0, 'dp': 30, 'filter': 'PASS'}) for s in sites}
 
-        res = lambda c: next(r for r in risk_alleles(Stub({site: c})) if r['id'] == 'f5_leiden')['result']
+        res = lambda c: next(r for r in risk_alleles(cast(core.Genome, Stub({site: c})))  # uses only genotypes()
+                             if r['id'] == 'f5_leiden')['result']
         assert res({'state': 'alt', 'dosage': 1, 'dp': 30, 'filter': 'PASS'}) == 'identified'
         assert res({'state': 'ref', 'dosage': 0, 'dp': 30, 'filter': 'PASS'}) == 'not identified'
         for c in ({'state': 'ref', 'dosage': 0, 'dp': 30, 'filter': 'FAIL'}, {'state': 'nocall', 'dosage': None},
                   {'state': 'other', 'dosage': 0, 'dp': 30, 'filter': 'PASS'}):
             assert res(c) == 'not assessed', c
 
-    def origins():
+    def origins() -> None:
         A, R, F, N = {'state': 'alt'}, {'state': 'ref', 'filter': 'PASS'}, {'state': 'ref', 'filter': 'FAIL'}, \
             {'state': 'nocall'}
         o = lambda zyg, f, m, chrom='1': origin({'zygosity': zyg, 'chrom': chrom}, f, m)
@@ -583,7 +595,7 @@ def _selfcheck():
         assert o('hemi', R, A, 'X') == 'maternal' and o('hemi', A, R, 'X') == 'not explained by parents'
         assert o('hemi', A, R, 'Y') == 'paternal' and o('hemi', R, A, 'MT') == 'maternal'
 
-    def disclosure():
+    def disclosure() -> None:
         cov = {s: {'sensitive': x['sensitive'], 'status': 'not found', 'reasons': ['paralogs'] * (s == 'PMS2'),
                    'paralog_fraction': 0.8 * (s == 'PMS2')} for s, x in G.items()}
         hit = cov | {'PMS2': cov['PMS2'] | {'status': 'finding'}}  # a finding in a partially assessed opt-in gene
@@ -591,7 +603,7 @@ def _selfcheck():
         assert f[0]['sensitive'] and summary(f, [], hit, False) == summary([], [], cov, False), 'opt-in leak'
         assert limitations(hit) == limitations(cov) and summary(f, [], hit, True) != summary([], [], cov, True)
 
-    def no_clinvar():
+    def no_clinvar() -> None:
         global CLINVAR
         saved, CLINVAR = CLINVAR, Path('/nonexistent/clinvar.norm.vcf.gz')
         clinvar_version.cache_clear()
@@ -602,7 +614,7 @@ def _selfcheck():
             clinvar_version.cache_clear()
         assert r['summary'].startswith('Not assessed') and not r['items'] and not r['coverage'] and r['risk_alleles']
 
-    def sf_list():
+    def sf_list() -> str:
         assert len(G) == 84
         cats = {c: sum(x['category'] == c for x in G.values()) for c in ('cancer', 'cardiovascular', 'metabolic', 'other')}
         assert cats == {'cancer': 28, 'cardiovascular': 41, 'metabolic': 7, 'other': 8}, cats
@@ -610,14 +622,14 @@ def _selfcheck():
         assert {x['rule'] for x in G.values()} <= set(sf()['rules'])
         return 'categories ' + ', '.join(f'{k} {v}' for k, v in cats.items())
 
-    def curated():
+    def curated() -> str:
         return f'{check_curated()} curated alleles match GRCh38'
 
     @functools.cache
-    def results():
+    def results() -> dict[str, dict[str, Any]]:
         return {g.id: run(g) for g in core.genomes()}
 
-    def real():
+    def real() -> str:
         res = results()
         assert res, 'no genomes imported'
         for gid, r in res.items():
@@ -633,7 +645,7 @@ def _selfcheck():
                          f"{sum(c['status'] == 'partially assessed' for c in r['coverage'].values())} partial genes"
                          for gid, r in res.items())
 
-    def positive_control():
+    def positive_control() -> str:
         """Real ClinVar P/LP calls (outside the SF list) pushed through the rules of a dominant and a recessive gene."""
         calls = [x for r in results().values() for x in r['other_clinvar'] if x['clinvar']['stars'] >= 2 and
                  not x['clinvar']['low_penetrance'] and ((x['af'] or {}).get('max') or 0) <= 0.01]
@@ -643,7 +655,7 @@ def _selfcheck():
             assert n('MUTYH', x) == ((0, 0, 1) if x['zygosity'] == 'het' else (1, 0, 0)), key(x)
         return f'{len(calls)} calls'
 
-    def end_to_end():
+    def end_to_end() -> str:
         """Genes with real ClinVar P/LP calls (outside the SF list) swapped in as dominant SF genes: the whole run()
         must report each one, with a matching coverage status and summary."""
         global sf
@@ -652,7 +664,7 @@ def _selfcheck():
         test = [dict(symbol=s, condition='test', mim='', category='other', inheritance='AD', rule='any_plp',
                      sensitive=False) for s in syms]
         stand_in = dict(sf(), genes=sf()['genes'] + test)
-        saved, sf = sf, lambda: stand_in
+        saved, sf = sf, lambda: stand_in  # ty: ignore[invalid-assignment]  # stand-in for the cached loader
         try:
             t = run(core.Genome(gid))
         finally:
@@ -663,7 +675,7 @@ def _selfcheck():
         assert t['summary'].startswith(f"{len(t['items'])} medically" if t['items'] else 'No medically')
         return f"{gid}: {len(t['items'])} findings and {len(t['possible'])} possible from {len(syms)} stand-in genes"
 
-    def family():
+    def family() -> str:
         res, ids = results(), {g.id for g in core.genomes()}
         p = core.DATA / 'family' / 'family.json'
         trios = [t for t in (json.loads(p.read_text())['trios'] if p.exists() else [])

@@ -21,7 +21,7 @@ easiest to accept.
 ## Development setup
 
 Mendel is a [uv](https://docs.astral.sh/uv/) project: `uv sync` installs it, with its `mendel` command and the
-development tools pinned in `uv.lock` (ruff, and the `anthropic` SDK for Claude in Ask AI), into `.venv`, and
+development tools pinned in `uv.lock` (ruff, ty, and the `anthropic` SDK for Claude in Ask AI), into `.venv`, and
 `uv run <command>` runs a command there. Change the tools with `uv add --dev` or `uv lock --upgrade-package`, which
 update `pyproject.toml` and `uv.lock` together.
 
@@ -66,7 +66,8 @@ Run these before opening a pull request. CI runs the same on Linux and macOS.
 
 ```bash
 uv run python -m unittest                              # unit tests: no genomes or reference data needed
-uv run ruff check .                                    # lint
+uv run ruff check .                                    # lint, including that every function is annotated
+uv run ty check                                        # type-check the Python code
 npm run build --prefix web && git status -s web/dist   # the UI builds, and the committed web/dist is up to date
 node tests/md_check.mjs                                # Ask AI's Markdown renderer and its chromosome links
 uv run python -B -m mendel.ai_claude                   # Ask AI's loop against a scripted model, no API calls
@@ -87,6 +88,10 @@ self-check covers the agent loop.
 
 * Python 3.11 or newer, standard library only. Follow the style of the code around you: short functions, a
   docstring that says what and why, and a comment wherever a rule comes from a guideline or a paper.
+* Annotate every function: ruff checks that each one is, and ty that the annotations hold. JSON-shaped data (results,
+  API payloads, variant dicts) is `dict[str, Any]`; a genotype call is `core.Call`. ty is also a language server for
+  your editor: Astral's ty extension for VS Code, or `uv run ty server` for any editor that speaks LSP; both read
+  `[tool.ty]` in `pyproject.toml`.
 * Every reported result carries an evidence grade and its limitations. Say "not found" only where the region was
   certified as covered; otherwise say "not assessed".
 * Curated tables in `mendel/data/` cite a source for every entry and stay within their sources' licences.
