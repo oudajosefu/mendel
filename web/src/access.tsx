@@ -11,7 +11,7 @@ import type { Json } from './store.ts';
 import { Badge, GATES } from './ui.tsx';
 
 // an unlock: a genome (a couple's two joined by '+', or 'all' for the shared ones) and a section
-type Unlock = [id: string, section: string];
+export type Unlock = [id: string, section: string];
 const ACCESS: [key: string, label: string][] = [['ai', 'Ask AI'], ['health', 'Health findings'], ['apoe', 'APOE'], ['prs', 'Polygenic scores'], ['roh', 'Homozygosity']];
 const SHARED: [key: string, label: string][] = [['family', 'Family comparisons'], ['couple', 'Couple planner']];
 const COUPLE_ACCESS = ACCESS.slice(1, 4);  // what the couple planner unlocks for two partners together
@@ -51,6 +51,13 @@ export const askConsents = (who: string[]): Json => ({ people: aiPeople(who), fa
   couple_prs: who.length === 2 && bothOrders(who.join('+')).some(k => store.get(`consent:${k}:prs`) === '1') });
 export const planConsents = (who: string[], key: string): Json => ({ people: aiPeople(who), family: store.get('consent:all:family') === '1', couple: true,
   couple_gates: ['prs', 'health', 'apoe'].filter(k => bothOrders(key).some(x => store.get(`consent:${x}:${k}`) === '1')) });
+
+// What a question asked with these consents may have read, as unlocks (Ask AI's own agreement aside): a saved
+// conversation opens only where all of them are unlocked (stillLocked).
+export const unlocksOf = (c: Json): Unlock[] => [...Object.entries<string[]>(c.people || {}).flatMap(([id, ks]) => ks.filter(k => k !== 'ai').map((k): Unlock => [id, k])),
+  ...SHARED.filter(([k]) => c[k]).map(([k]): Unlock => ['all', k]), ...(c.couple_prs ? [[Object.keys(c.people).join('+'), 'prs'] as Unlock] : [])];
+export const stillLocked = (us: Unlock[]): Unlock[] => us.filter(([id, k]) => !accOn(id, k));
+export const unlockName = ([id, k]: Unlock): string => `${LABEL[k]}${id === 'all' ? '' : ` (${id.split('+').map(nameOf).join(' and ')})`}`;
 
 export function askUnlock(items: Unlock[], opts: { done?: () => void; close?: boolean; origin?: string } = {}): void {
   const el = document.getElementById('access')!;

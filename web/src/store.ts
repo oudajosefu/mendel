@@ -35,7 +35,7 @@ export const S: {
   watch: { id: string; g: Genome | undefined; done: boolean } | null;
   accAsk: { items: [string, string][]; done?: () => void; close?: boolean; origin?: string } | null;
   tend: { key: string; c: Json; rows: Record<string, Json>; fresh: Set<string> } | null;
-  ask: Conversation & { who: string[] | null }; plan: Conversation & { key: string | null; open: boolean };
+  ask: Conversation & { who: string[] | null; id: string | null }; plan: Conversation & { key: string | null; open: boolean };
 } = {
   genomes: [], person: store.get('person'), viewing: null, hash: '#/', booted: false, bootError: null,
   advanced: store.get('advanced') === '1',  // the Advanced view: technical details for genetics professionals
@@ -43,7 +43,7 @@ export const S: {
   aiStatus: null, sim: null, toasts: [], watch: null,
   accAsk: null,  // unlocks waiting for "I understand" in the Access menu (access.tsx)
   tend: null,  // the couple planner's polygenic tendencies on screen (pages/couple.tsx)
-  ask: { turns: [], who: null, running: null, draft: '' },  // the Ask page's conversation
+  ask: { turns: [], who: null, running: null, draft: '', id: null },  // the Ask page's conversation (id: where it is saved)
   plan: { turns: [], running: null, key: null, open: false, draft: '' },  // the couple planner's Ask AI panel
 };
 

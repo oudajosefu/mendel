@@ -58,7 +58,8 @@ web/             the UI: React and TypeScript in src/ (App.tsx: shell and routes
                  marks on the page; store.ts: the state outside React),
                  built by Vite into dist/ (committed, so running Mendel needs no Node.js; served by server.py)
 data/            personal: genomes/<id>/{meta.json,input.vcf.gz,variants.vcf.gz,sv.vcf.gz,cnv.vcf.gz,results/*.json},
-                 settings.json (the app's settings, core.settings(); Ask AI's keys stay in ai/settings.json)
+                 settings.json (the app's settings, core.settings(); Ask AI's keys stay in ai/settings.json),
+                 ai/conversations/<id>.json (the Ask page's saved conversations)
 resources/       downloaded: ref/GRCh38.fa.gz, ensembl/*.gff3.gz, clinvar/, kb.sqlite, tools/
 ```
 
@@ -161,6 +162,8 @@ Module-specific `items` are documented at the top of each module file.
 | POST/DELETE | `/ai/settings` | save a provider's key/address/models (checked with the provider) / forget them |
 | POST | `/ai/models` `{provider, base_url}` | model ids an OpenAI-compatible endpoint offers |
 | POST | `/ai/ask` | `{question, people: {id: [consents]}, family, couple, couple_gates, provider, model, depth, mode, history, planner, shown}` → NDJSON stream |
+| GET | `/ai/conversations` | the saved Ask page conversations, newest first: id, title (the first question), who, needs, questions, updated |
+| GET/POST/DELETE | `/ai/conversations/<id>` | one conversation as the page saved it (`{who, needs, turns}`) / save or replace it / delete it |
 
 POST/DELETE require the header `X-Mendel: 1` (CSRF guard); the server rejects foreign `Host` headers
 (DNS-rebinding guard) and listens on 127.0.0.1 only. Pages requested as `localhost` or `[::1]` are redirected to
@@ -280,6 +283,14 @@ a turn joins the transcript only with all its results, so `POST /api/ai/ask {res
 on from the last completed step with its budget, figures and retrieved links, while the viewer's provider, people and
 unlocks still allow all it was asked with (`_narrowed`; it keeps its own scope). A Continue for a question still finishing
 its step after its viewer left (`RUNNING`) waits for it to stop there.
+
+The Ask page saves its conversation (`web/src/ai.tsx`) when a question's `job` event arrives and again when its answer
+has ended, places included, to `POST /api/ai/conversations/<id>`: its turns as the page holds them (a running one as
+stopped), the genomes it is about (`who`, which must exist) and the union of the unlocks each question was asked with
+(`needs`, `unlocksOf` in `access.tsx`: what its answers may tell of). The page lists and opens them (`#/ask?c=<id>`),
+showing one only while every unlock in its `needs` is on in this browser, and asks for the agreement otherwise; asking
+in a reopened conversation sends its earlier answers as `history`, as always. `ai.forget` deletes a genome's
+conversations with the genome. The couple planner's panel is not saved.
 
 Exploratory mode (`mode: 'exploratory'`, from the Ask page; `MODES`) adds a brief to the question (`EXPLORE`: hypotheses
 beyond the literature are allowed when labelled, each stated as H1/H0 with its test and side before it is run, effect

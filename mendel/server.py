@@ -163,8 +163,8 @@ def get_genome(h: Handler, gid: str) -> dict[str, Any]:
 
 @route('DELETE', r'/api/genomes/([\w-]+)')
 def delete_genome(h: Handler, gid: str) -> dict[str, str]:
-    """Remove everything derived from this person: their folder, an upload left by an older version, and the family
-    and couple comparisons (recomputed for everyone else in the background)."""
+    """Remove everything derived from this person: their folder, an upload left by an older version, the family and
+    couple comparisons (recomputed for everyone else in the background) and the Ask AI conversations about them."""
     g = Genome(gid)
     with _LOCK:
         if gid in _ACTIVE:
@@ -178,6 +178,8 @@ def delete_genome(h: Handler, gid: str) -> dict[str, str]:
             f.cache_clear()  # keyed by file path, and a later genome may reuse this id
     for derived in ('family', 'couples'):  # comparisons that included this person
         shutil.rmtree(core.DATA / derived, ignore_errors=True)
+    from . import ai
+    ai.forget(gid)  # the Ask AI conversations about them
     threading.Thread(target=_refamily, args=(gid,), daemon=True).start()
     return {'deleted': gid}
 

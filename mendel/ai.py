@@ -39,7 +39,8 @@ import traceback
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
-from collections.abc import Callable, Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
+from pathlib import Path
 from types import EllipsisType, ModuleType
 from typing import Any, cast
 
@@ -2141,6 +2142,75 @@ def models_route(h: Handler) -> dict[str, Any]:
     if not hasattr(mod, 'list_models'):
         raise ValueError('this provider has a fixed model list')
     return {'models': mod.list_models(dict(settings().get(provider) or {}), base_url)}
+
+
+# ---------------------------------------------------------------- saved conversations
+
+# The Ask page saves its conversation as it goes (web/src/ai.tsx), to be opened again from its list: to read, to go on
+# with, or to show someone. A file per conversation in data/ai/conversations (readable by this user only, as the whole
+# data folder), as the page has it: its turns, the genomes it is about (who), and the unlocks its questions were asked
+# with (needs), which the page checks before it shows one.
+CONVERSATIONS = AI_DIR / 'conversations'
+CONVERSATION_ID = re.compile(r'[a-z0-9-]{8,64}')
+MAX_CONVERSATION = 16 << 20  # bytes: an Expert answer's steps, figures and places included
+
+
+def _conversation(cid: str) -> Path:
+    if not CONVERSATION_ID.fullmatch(cid):
+        raise KeyError(f'no conversation {cid}')
+    return CONVERSATIONS / f'{cid}.json'
+
+
+def _saved() -> Iterator[tuple[Path, dict[str, Any]]]:
+    for f in CONVERSATIONS.glob('*.json'):
+        try:
+            yield f, json.loads(f.read_text())
+        except (OSError, ValueError):  # removed meanwhile
+            pass
+
+
+@route('GET', '/api/ai/conversations')
+def conversations_route(h: Handler) -> list[dict[str, Any]]:
+    """The saved conversations, newest first, as the Ask page lists them (without their turns)."""
+    out = [{k: c.get(k) for k in ('id', 'title', 'who', 'needs', 'questions', 'updated')} for _, c in _saved()]
+    return sorted(out, key=lambda c: c['updated'] or '', reverse=True)
+
+
+@route('GET', r'/api/ai/conversations/([\w-]+)')
+def conversation_route(h: Handler, cid: str) -> Any:
+    try:
+        return json.loads(_conversation(cid).read_text())
+    except FileNotFoundError:
+        raise KeyError(f'no conversation {cid}') from None
+
+
+@route('POST', r'/api/ai/conversations/([\w-]+)')
+def save_conversation_route(h: Handler, cid: str) -> dict[str, str]:
+    f, c = _conversation(cid), h.body_json(MAX_CONVERSATION)
+    turns, who = c.get('turns'), c.get('who')
+    if not (isinstance(turns, list) and turns and all(isinstance(t, dict) for t in turns) and isinstance(who, list)
+            and who and all(isinstance(x, str) and is_genome(x) for x in who)):
+        raise ValueError('a conversation needs its questions and the genomes it is about')
+    c.update(id=cid, title=str(turns[0].get('q') or '')[:300], questions=len(turns),
+             updated=datetime.datetime.now(datetime.UTC).isoformat(timespec='seconds'))
+    CONVERSATIONS.mkdir(parents=True, exist_ok=True)
+    tmp = f.with_name(f'.{cid}.{secrets.token_hex(4)}.tmp')  # two saves at once never mix
+    tmp.write_text(json.dumps(c, separators=(',', ':')))
+    tmp.replace(f)
+    return {'saved': cid}
+
+
+@route('DELETE', r'/api/ai/conversations/([\w-]+)')
+def delete_conversation_route(h: Handler, cid: str) -> dict[str, str]:
+    _conversation(cid).unlink(missing_ok=True)
+    return {'deleted': cid}
+
+
+def forget(gid: str) -> None:
+    """Delete the saved conversations about a genome (which is being deleted)."""
+    for f, c in _saved():
+        if gid in (c.get('who') or []):
+            f.unlink(missing_ok=True)
 
 
 def _pause(job: Job) -> None:

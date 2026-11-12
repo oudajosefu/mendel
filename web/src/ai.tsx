@@ -6,13 +6,14 @@
 // the chromosomes, and its sources.
 import { memo, useLayoutEffect, useRef } from 'react';
 import type { MouseEvent, ToggleEvent } from 'react';
-import { aiAgreed } from './access.tsx';
+import { aiAgreed, askConsents } from './access.tsx';
+import type { Unlock } from './access.tsx';
 import { AnswerMap, resolvePlaces } from './chromosomes.tsx';
 import { Figure } from './figures.tsx';
 import { NOTE, md, mdBlocks } from './md.ts';
 import { linkAnswer } from './places.ts';
 import type { Locus } from './places.ts';
-import { S, aiWhere, emit, store, toast, useApp } from './store.ts';
+import { S, aiWhere, emit, post, readyGenomes, store, toast, useApp } from './store.ts';
 import type { Json } from './store.ts';
 import { Badge, Boundary, Ext } from './ui.tsx';
 import { clip } from './util.ts';
@@ -23,14 +24,14 @@ type Conv = 'ask' | 'plan';
 // the provider asked (aiWhere); live: the text coming in; draft: the answer before the review; cites: url -> numbered
 // citation; rev: bumped at each repaint; ui: the sections the reader opened or closed; job: the server's id for the
 // question, to go on with it. Its steps, sources, figures, usage (spent) and summary (meta) come from the server's
-// events and stay JSON. The page that asks adds the mode, the couple (key), the consents it goes on with, and what a
-// 'planner' event does.
+// events and stay JSON. The page that asks adds the mode, the couple (key), the unlocks it was asked with (needs), the
+// consents it goes on with, and what a 'planner' event does.
 export interface AskTurn {
   q: string; who: string; where: string; steps: Json[]; live: string; answer: string; draft: string; reads: Json[];
   cites: Map<string, Json>; searched: number; status: 'running' | 'done' | 'error' | 'stopped' | 'refused'; meta: Json; rev: number;
   error?: string | null; job?: string | null; stop?: string | null; spent?: Json; unverified?: string[] | null; figs?: Json[];
   loci?: Locus[]; added?: string[]; ui?: Record<string, boolean>;
-  mode?: string; key?: string; consents: () => Json; onPlanner?: (item: Json) => void;
+  mode?: string; key?: string; needs?: Unlock[]; consents: () => Json; onPlanner?: (item: Json) => void;
 }
 
 export const newTurn = (q: string, who: string[]): Omit<AskTurn, 'consents'> => ({ q, who: who.join(), where: aiWhere(), steps: [], live: '', answer: '', draft: '', reads: [], cites: new Map(),
@@ -86,7 +87,13 @@ export async function streamAnswer(conv: Conv, t: AskTurn, body: Json): Promise<
       if (done) break;
       buf += dec.decode(value, { stream: true });
       let n;
-      while ((n = buf.indexOf('\n')) >= 0) { const line = buf.slice(0, n); buf = buf.slice(n + 1); if (line.trim()) onEvent(t, JSON.parse(line)); }
+      while ((n = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, n), e = line.trim() && JSON.parse(line);
+        buf = buf.slice(n + 1);
+        if (!e) continue;
+        onEvent(t, e);
+        if (e.type === 'job' && conv === 'ask') save(c as typeof S.ask);  // the question has started
+      }
       if (!frame) frame = requestAnimationFrame(paint);
     }
     if (t.status === 'running') { t.status = t.answer ? 'done' : 'error'; if (!t.answer) t.error = 'The answer stopped unexpectedly.'; }
@@ -101,6 +108,33 @@ export async function streamAnswer(conv: Conv, t: AskTurn, body: Json): Promise<
   cancelAnimationFrame(frame);
   paint();
   if (await resolvePlaces(t)) paint();  // the genes and variants the answer names beyond what the AI looked up
+  if (conv === 'ask') save(c as typeof S.ask);
+}
+
+// ------------------------------------------------------------------ saved conversations
+
+// The Ask page's conversation is saved on this computer (data/ai/conversations, mendel/ai.py) when a question has
+// started and again when its answer has ended, and opened again from the page's list (#/ask?c=<id>) to read, to go on
+// with or to show someone. Each question keeps the unlocks it was asked with (needs): a saved conversation opens only
+// where all of them are unlocked, as its answers may tell of any of them.
+async function save(c: typeof S.ask): Promise<void> {
+  c.id ||= crypto.randomUUID();
+  const needs = new Map(c.turns.flatMap(t => t.needs || []).map(u => [u.join(), u]));
+  const turns = c.turns.map(t => ({ ...t, live: '', answer: t.answer || t.live, status: t.status === 'running' ? 'stopped' : t.status, cites: [...t.cites.values()] }));
+  try {
+    await post(`/ai/conversations/${c.id}`, { who: [...new Set(c.turns.flatMap(t => t.who.split(',')))], needs: [...needs.values()], turns });
+    emit('saved');
+  } catch (e) { toast(`The conversation could not be saved: ${(e as Error).message}`); }
+}
+
+// a saved conversation (GET /api/ai/conversations/<id>) on the Ask page, in place of the one there (which stops, saved
+// where it stopped)
+export function openConversation(c: Json): void {
+  S.ask.running?.abort();
+  S.ask = { id: c.id, who: c.who.filter((id: string) => readyGenomes().some(g => g.id === id)), running: null, draft: '',
+    turns: c.turns.map((t: Json) => ({ ...t, rev: 0, cites: new Map((t.cites || []).map((x: Json) => [x.url, x])), consents: () => askConsents(t.who.split(',')) })) };
+  emit('ask');
+  emit();
 }
 
 function onEvent(t: AskTurn, e: Json) {

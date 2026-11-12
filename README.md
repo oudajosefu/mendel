@@ -187,6 +187,12 @@ the text. Terms it leaves unexplained show the glossary's meaning, as on every p
 
 AI answers can be wrong and are not medical advice; each answer lists what the AI checked and the sources it used.
 
+Conversations on the Ask page are **saved** on this computer as you ask, in `data/ai/conversations` (readable only by
+you), with what the AI checked, its sources and its figures. The page lists them, newest first: open one to read it
+again, to go on asking in it (the AI gets its earlier answers, as in any conversation), or to show it to someone, or
+delete it. A conversation keeps the unlocks its questions were asked with, and opens only where they are unlocked too,
+since its answers may tell of any of them; deleting a genome deletes the conversations about it.
+
 If an answer stops before it is finished (an error, a lost connection, or Stop), **Continue where it stopped** picks it
 up from its last completed step, with everything it found and checked so far and the rest of its budget, so nothing is
 looked up twice. Mendel keeps a stopped question in its memory (never on disk) for an hour, and goes on only while the

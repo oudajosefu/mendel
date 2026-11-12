@@ -2,6 +2,7 @@
 outside web/dist/, genome ids checked before any route sees them, and API keys never sent to the browser."""
 import http.client
 import json
+import shutil
 import threading
 import unittest
 from collections.abc import Iterable, Mapping
@@ -113,6 +114,29 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(r.status, 200)
         self.assertNotIn(key.encode(), body)
         self.assertEqual(json.loads(body)['providers']['openai']['key']['hint'], '…CRET')
+
+    def test_conversations_are_kept_until_deleted_or_their_genome_is(self) -> None:
+        from mendel import ai
+        (core.GENOMES / 'conv-test').mkdir(parents=True)
+        self.addCleanup(shutil.rmtree, core.GENOMES / 'conv-test')
+        (core.GENOMES / 'conv-test' / 'meta.json').write_text('{}')
+        save = lambda cid, body: self.request('POST', f'/api/ai/conversations/{cid}', {'X-Mendel': '1'}, json.dumps(body))[0].status
+        get = lambda path: self.request('GET', f'/api/ai/conversations{path}')
+        turn = {'q': 'What does it mean?', 'answer': 'It means [[1 in 4|a chance per pregnancy]].'}
+        for cid in ('conv-0001', 'conv-0002'):
+            self.assertEqual(save(cid, {'who': ['conv-test'], 'needs': [['conv-test', 'health']], 'turns': [turn]}), 200)
+        listed = json.loads(get('')[1])
+        self.assertEqual([(c['id'], c['title'], c['questions'], c['needs']) for c in listed if c['id'] == 'conv-0001'],
+                         [('conv-0001', 'What does it mean?', 1, [['conv-test', 'health']])])
+        self.assertEqual(json.loads(get('/conv-0001')[1])['turns'], [turn])
+        for cid, body in (('conv-0003', {'who': ['nobody'], 'turns': [turn]}), ('conv-0004', {'who': ['conv-test'], 'turns': []}),
+                          ('conv-0005', {'who': ['conv-test'], 'turns': 'x'}), ('BAD.ID', {'who': ['conv-test'], 'turns': [turn]}),
+                          ('short', {'who': ['conv-test'], 'turns': [turn]})):
+            self.assertIn(save(cid, body), (400, 404), cid)
+        self.assertEqual(self.request('DELETE', '/api/ai/conversations/conv-0002', {'X-Mendel': '1'})[0].status, 200)
+        self.assertEqual(get('/conv-0002')[0].status, 404)
+        ai.forget('conv-test')  # as deleting the genome does
+        self.assertEqual((get('/conv-0001')[0].status, sorted(ai.CONVERSATIONS.iterdir())), (404, []))
 
     @unittest.skipIf(couple.SIMULATE, 'MENDEL_SIMULATE=1 forces the simulator on')
     def test_the_child_simulator_is_off_until_turned_on(self) -> None:

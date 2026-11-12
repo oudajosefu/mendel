@@ -1,9 +1,11 @@
-// Ask AI (bring your own provider): the conversation, the question form, and the AI settings.
+// Ask AI (bring your own provider): the conversation, the conversations saved before, the question form, and the AI
+// settings.
 import { useEffect, useRef, useState } from 'react';
 import type { MouseEvent } from 'react';
-import { aiAgreed, askConsents } from '../access.tsx';
-import { AiOpts, Thread, aiChoice, newTurn, streamAnswer } from '../ai.tsx';
-import { S, aiWhere, api, emit, person, post, readyGenomes, refreshGenomes, reload, store, toast, useApp, useLoad } from '../store.ts';
+import { aiAgreed, askConsents, askUnlock, stillLocked, unlockName, unlocksOf } from '../access.tsx';
+import type { Unlock } from '../access.tsx';
+import { AiOpts, Thread, aiChoice, newTurn, openConversation, streamAnswer } from '../ai.tsx';
+import { S, aiWhere, api, emit, nameOf, person, post, readyGenomes, refreshGenomes, reload, store, toast, useApp, useLoad } from '../store.ts';
 import type { Json } from '../store.ts';
 import { Loaded } from '../ui.tsx';
 import type { PageProps } from '../ui.tsx';
@@ -25,33 +27,71 @@ function askRun(question: string) {
   if (!aiAgreed(who, () => askRun(question))) return;  // e.g. people a link preselected: agreed in the Access menu, then asked
   // earlier answers go along only to the same provider, about the same people
   const prev = S.ask.turns.filter(t => t.answer && t.status === 'done' && t.who === who.join() && t.where === aiWhere()).slice(-3);
-  const body = { question, ...askConsents(who), provider: S.aiStatus!.provider, ...aiChoice(), mode: modeOf(),
+  const consents = askConsents(who), body = { question, ...consents, provider: S.aiStatus!.provider, ...aiChoice(), mode: modeOf(),
     history: prev.map(t => ({ q: t.q.slice(0, 2000), a: t.answer.slice(0, 8000) })) };
   S.ask.draft = '';
-  streamAnswer('ask', { ...newTurn(question, who), mode: body.mode, consents: () => askConsents(who) }, body);
+  streamAnswer('ask', { ...newTurn(question, who), mode: body.mode, needs: unlocksOf(consents), consents: () => askConsents(who) }, body);
+}
+
+// The conversations saved on this computer, newest first: each opens on this page (#/ask?c=<id>), to read, to go on
+// with or to show someone. One whose questions used a section locked in this browser shows no title.
+function Saved({ open }: { open: boolean }) {
+  const v = useApp('saved'), [sure, setSure] = useState<string | null>(null), s = useLoad(() => api<Json[]>('/ai/conversations'), [v]);
+  const remove = async (id: string) => {
+    try {
+      await api(`/ai/conversations/${id}`, { method: 'DELETE' });
+      if (S.ask.id === id) {  // gone from the page too
+        S.ask = { ...S.ask, turns: [], id: null };
+        if (location.hash.includes(id)) location.hash = '#/ask'; else emit('ask');
+      }
+      emit('saved');
+    } catch (e) { toast((e as Error).message); }
+  };
+  if (!s.data?.length) return null;
+  return <details className="card saved" open={open}><summary>Saved conversations ({s.data.length})</summary>
+    <ul className="saved-list">{s.data.map(c => {
+      const names = (c.who || []).map(nameOf).join(' and '), here = c.id === S.ask.id;
+      return <li key={c.id}><a href={`#/ask?c=${c.id}`}>{stillLocked(c.needs || []).length ? `🔒 A conversation about ${names}, locked in this browser` : c.title}</a>
+        <span className="muted small"> · {names} · {c.questions} question{c.questions === 1 ? '' : 's'} · {new Date(c.updated).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}{here ? ' · open now' : ''}</span>
+        {sure === c.id ? <> <span className="small">Delete it for good?</span><button type="button" className="linkish" onClick={() => remove(c.id)}>Delete</button>
+          <button type="button" className="linkish" onClick={() => setSure(null)}>Keep</button></>
+          : !(here && S.ask.running) && <button type="button" className="linkish" onClick={() => setSure(c.id)}>Delete</button>}</li>;
+    })}</ul>
+    <p className="muted small">Saved on this computer as you ask, with what the AI checked and its sources. Asking in one goes on with it.</p></details>;
 }
 
 export function AskPage({ q }: PageProps) {
   useApp();
   useApp('ask');
   const [settings, setSettings] = useState(0), box = useRef<HTMLTextAreaElement>(null), form = useRef<HTMLFormElement>(null), first = useRef(true), question = q.get('q') || '';
+  const saved = q.get('c');
   const s = useLoad(async () => {
     await refreshGenomes();
     S.aiStatus = await api('/ai/status');  // loaded again after a change in the AI settings
-    if (first.current) {  // the people and question of an "Ask AI about this" link, or the person in the header
+    let locked: Unlock[] = [];
+    if (saved && saved !== S.ask.id) {  // a saved conversation, opened where everything its questions used is unlocked
+      const c = await api(`/ai/conversations/${encodeURIComponent(saved)}`).catch(() => null);
+      if (!c) toast('That conversation is no longer saved');
+      else if (!(locked = stillLocked(c.needs || [])).length) openConversation(c);
+    } else if (first.current) {  // the people and question of an "Ask AI about this" link, or the person in the header
       const want = q.get('who') ? q.get('who')!.split(',') : S.ask.who || [person()?.id];
       S.ask.who = want.filter((id): id is string => readyGenomes().some(g => g.id === id));
       if (question) S.ask.draft = question;
-      first.current = false;
     }
+    first.current = false;
     emit();
-    return true;
+    return locked;
   }, [S.rev]);
   if (s.error) return <><h1>Ask AI</h1><div className="callout bad">{s.error.message}</div></>;
-  return <Loaded s={s}>{() => {
+  return <Loaded s={s}>{locked => {
     const st = S.aiStatus!, pv = st.providers[st.provider] || {}, ask = S.ask, mode = modeOf(), [, note, examples] = MODES[mode];
     const openSettings = (e: MouseEvent<HTMLAnchorElement>) => { e.preventDefault(); setSettings(n => n + 1); };  // drawn afresh each time, and scrolled to
     const draft = (v: string) => { ask.draft = v; emit('ask'); };
+    const fresh = () => {  // a new conversation; the one on screen stays saved
+      S.ask = { ...ask, turns: [], id: null };
+      if (saved) location.hash = '#/ask';  // not to open the saved one again
+      else { emit('ask'); box.current!.focus(); }
+    };
     const pickWho = (id: string, on: boolean) => {
       if (on && !aiAgreed([id], () => pickWho(id, true))) return;
       S.ask.who = on ? [...new Set([...(S.ask.who || []), id])] : (S.ask.who || []).filter(x => x !== id);
@@ -62,6 +102,9 @@ export function AskPage({ q }: PageProps) {
       <p className="lead">Ask what a finding means, whether someone's DNA points to a trait, or what a couple's children could
         inherit. The AI looks the evidence up in the genomes you choose and in the scientific literature, and shows you what it checked.</p>
       {!pv.ready && <div className="callout warn"><b>Set up an AI provider first.</b> {pv.problem || ''} <a href="#" onClick={openSettings}>Open AI settings</a></div>}
+      <Saved open={!ask.turns.length && !locked.length} />
+      {locked.length > 0 && <div className="callout warn">This saved conversation used sections that are locked in this browser: {locked.map(unlockName).join('; ')}.
+        It opens once they are unlocked here. <button type="button" className="btn small" onClick={() => askUnlock(locked, { close: true })}>Unlock and open it</button></div>}
       <Thread conv="ask" />
       <div className="card ask"><form id="ask-form" ref={form} onSubmit={e => { e.preventDefault(); if (!ask.running && ask.draft.trim()) askRun(ask.draft.trim()); }}>
         <label className="k" htmlFor="ask-q">Your question</label>
@@ -78,7 +121,7 @@ export function AskPage({ q }: PageProps) {
         </fieldset>
         <AiOpts id="ask" />
         <div className="row"><button className="btn" disabled={!pv.ready || !!ask.running}>Ask</button>
-          <button type="button" className="btn ghost" hidden={!ask.turns.length || !!ask.running} onClick={() => { ask.turns = []; emit('ask'); box.current!.focus(); }}>New conversation</button>
+          <button type="button" className="btn ghost" hidden={!ask.turns.length || !!ask.running} onClick={fresh}>New conversation</button>
           <span className="spacer" /><span className="muted small">{pv.label || ''}</span> <a href="#" onClick={openSettings}>AI settings</a></div>
       </form></div>
       {settings > 0 && <AiSettings key={settings} close={() => setSettings(0)} />}

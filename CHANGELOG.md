@@ -17,6 +17,11 @@ All notable changes to Mendel are recorded here. The format follows
   percentage, chance, odds ratio or percentile in an answer shows what it means there (a chance of what, for whom,
   compared with what), and the AI explains the same way any technical term the sentence does not. Copy answer leaves
   the explanations out.
+- **Saved Ask AI conversations.** The Ask page saves each conversation on this computer as you ask (in
+  `data/ai/conversations`, readable only by you), with what the AI checked, its sources and its figures. The page lists
+  them: open one to read it again, to go on asking in it, or to show it to someone, or delete it. A conversation whose
+  questions used a section you had unlocked opens only where that section is unlocked too (it asks for the same
+  agreement), and deleting a genome deletes the conversations about it.
 - A **chromosome view**. The new Chromosomes page draws a person's genome as its chromosomes, each as many times as
   they have it, with a dot wherever one of their results sits. Any chromosome can be zoomed into: an arm, a band, a
   gene, and down to a window of DNA letters of a chosen size, with the person's own variants on each copy, the amino
