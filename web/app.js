@@ -1052,16 +1052,15 @@ function plannerPanel(c) {
     <div class="pa-body">
       <p class="muted small">Say what you would like to know about ${esc(f.name)} and ${esc(m.name)}'s possible children. The AI researches both genomes and the scientific literature, then adds the polygenic tendencies it finds well supported to this page, each with an explanation. Mendel computes every number itself.</p>
       ${!st ? '<div class="callout bad">Ask AI cannot be reached.</div>' : pv.ready ? '' : `<div class="callout warn"><b>Set up an AI provider first.</b> ${esc(pv.problem || '')} <a href="#/ask">Open Ask AI</a> and choose AI settings.</div>`}
+      <div id="plan-thread">${state.plan.turns.map((t, i) => renderTurn(t, i, 'plan')).join('')}</div>
       ${st ? `<form id="plan-form" class="ask">
         <label class="k" for="plan-q">What would you like to know?</label>
         <textarea id="plan-q" rows="3" maxlength="4000" placeholder="e.g. Heart and metabolic health, or allergies and asthma"></textarea>
         <div class="pill-tabs">${ex.map(x => `<a href="#" data-plan-ex="${esc(x)}">${esc(x)}</a>`).join('')}</div>
         ${aiOpts('plan')}
         <div class="row"><button class="btn" id="plan-go" ${pv.ready && !state.plan.running ? '' : 'disabled'}>Research and add</button>
-          <button type="button" class="btn ghost" id="plan-stop" ${state.plan.running ? '' : 'hidden'}>Stop</button>
           <button type="button" class="btn ghost" id="plan-new" ${state.plan.turns.length && !state.plan.running ? '' : 'hidden'}>New conversation</button></div>
       </form>` : ''}
-      <div id="plan-thread">${state.plan.turns.map((t, i) => renderTurn(t, i, 'plan')).join('')}</div>
       <p class="footnote">Only what the AI looks up in ${esc(f.name)}'s and ${esc(m.name)}'s results is sent, to the AI provider you set up; sections you have not unlocked stay withheld. AI explanations can be wrong.</p>
     </div></aside>`;
 }
@@ -1079,7 +1078,6 @@ function wirePlanner() {
   if (!f) return;
   wireOpts('plan');
   panel.querySelectorAll('[data-plan-ex]').forEach(a => a.onclick = e => { e.preventDefault(); box.value = a.dataset.planEx; box.focus(); });
-  $('#plan-stop').onclick = () => state.plan.running?.abort();
   $('#plan-new').onclick = () => { state.plan.turns = []; $('#plan-thread').innerHTML = ''; $('#plan-new').hidden = true; box.focus(); };
   f.onsubmit = e => { e.preventDefault(); if (!state.plan.running && box.value.trim()) planRun(box.value.trim()); };
   box.onkeydown = e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) f.requestSubmit(); };
@@ -1454,6 +1452,7 @@ async function askPage(qs) {
     <p class="lead">Ask what a finding means, whether someone's DNA points to a trait, or what a couple's children could
     inherit. The AI looks the evidence up in the genomes you choose and in the scientific literature, and shows you what it checked.</p>
     ${pv.ready ? '' : `<div class="callout warn"><b>Set up an AI provider first.</b> ${esc(pv.problem || '')} <a href="#" data-ai-settings>Open AI settings</a></div>`}
+    <div id="ask-thread">${state.ask.turns.map((t, i) => renderTurn(t, i, 'ask')).join('')}</div>
     <div class="card ask"><form id="ask-form">
       <label class="k" for="ask-q">Your question</label>
       <textarea id="ask-q" rows="3" maxlength="4000" placeholder="e.g. Do I carry anything that affects how I process caffeine?"></textarea>
@@ -1465,11 +1464,9 @@ async function askPage(qs) {
       </fieldset>
       ${aiOpts('ask')}
       <div class="row"><button class="btn" id="ask-go" ${pv.ready && !state.ask.running ? '' : 'disabled'}>Ask</button>
-        <button type="button" class="btn ghost" id="ask-stop" ${state.ask.running ? '' : 'hidden'}>Stop</button>
         <button type="button" class="btn ghost" id="ask-new" ${state.ask.turns.length && !state.ask.running ? '' : 'hidden'}>New conversation</button>
         <span class="spacer"></span><span class="muted small">${esc(pv.label || '')}</span> <a href="#" data-ai-settings>AI settings</a></div>
     </form></div>
-    <div id="ask-thread">${state.ask.turns.map((t, i) => renderTurn(t, i, 'ask')).join('')}</div>
     <div id="ai-settings"></div>
     <p class="footnote">How this works: your question, and the parts of the chosen genomes' results that the AI looks up (for
     example the variants in one gene), are sent to the AI provider you set up, under your own account and its terms. Genome
@@ -1483,6 +1480,7 @@ function wireAsk(q) {
   if (!f) return;
   const box = $('#ask-q');
   box.value = q || state.ask.draft || '';
+  if (q) box.focus();  // a question from an "Ask AI about this" link: ready to send, below any conversation
   box.oninput = () => { state.ask.draft = box.value; };
   wireOpts('ask');
   const mode = () => {  // the hint and the example questions follow the mode
@@ -1500,7 +1498,6 @@ function wireAsk(q) {
     renderAccess();
   });
   main().querySelectorAll('[data-ai-settings]').forEach(a => a.onclick = e => { e.preventDefault(); showAiSettings(); });
-  $('#ask-stop').onclick = () => state.ask.running && state.ask.running.abort();
   $('#ask-new').onclick = () => { state.ask.turns = []; $('#ask-thread').innerHTML = ''; $('#ask-new').hidden = true; box.focus(); };
   f.onsubmit = e => { e.preventDefault(); if (!state.ask.running && box.value.trim()) askRun(box.value.trim()); };
   box.onkeydown = e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) f.requestSubmit(); };
@@ -1548,17 +1545,31 @@ function wireOpts(id) {
 const newTurn = (q, who) => ({ q, who: who.join(), where: aiWhere(), steps: [], live: '', answer: '', draft: '', reads: [], cites: new Map(), searched: 0, status: 'running', meta: {} });
 
 // streams one answer into a conversation: state.ask (the Ask page) or state.plan (the couple planner's panel), each
-// with its own buttons (#<conv>-go, -stop, -new) and thread (#<conv>-thread)
+// with its own buttons (#<conv>-go, -new) and thread (#<conv>-thread); the turn's own Stop button aborts it
 async function streamAnswer(conv, t, body) {
   const c = state[conv];
   let i = c.turns.indexOf(t);  // a turn that goes on (body.resume) streams into its own card
-  if (i < 0) { i = c.turns.push(t) - 1; $(`#${conv}-thread`)?.insertAdjacentHTML('beforeend', renderTurn(t, i, conv)); }
+  if (i < 0) {
+    i = c.turns.push(t) - 1;
+    $(`#${conv}-thread`)?.insertAdjacentHTML('beforeend', renderTurn(t, i, conv));
+    const el = $(`#${conv}-turn-${i}`);
+    if (el && conv === 'ask') el.style.scrollMarginTop = `${$('.top').offsetHeight + 16}px`;  // clear of the sticky top bar, however it wraps
+    el?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  }
   Object.assign(t, { status: 'running', error: null });
   const ctrl = c.running = new AbortController();
-  const busy = on => { const b = id => $(`#${conv}-${id}`) || {}; b('go').disabled = on; b('stop').hidden = !on; b('new').hidden = on || !c.turns.length; };
+  const busy = on => { const b = id => $(`#${conv}-${id}`) || {}; b('go').disabled = on; b('new').hidden = on || !c.turns.length; };
   busy(true);
   let frame = 0;
-  const paint = () => { frame = 0; const el = $(`#${conv}-turn-${i}`); if (el) el.outerHTML = renderTurn(t, i, conv); };
+  const paint = () => {  // the steps log keeps following the newest step, unless the reader scrolled back in it
+    frame = 0;
+    const el = $(`#${conv}-turn-${i}`), log = el?.querySelector('.steps ol');
+    if (!el) return;
+    const tail = !log || log.scrollTop + log.clientHeight > log.scrollHeight - 12, top = log?.scrollTop;
+    el.outerHTML = renderTurn(t, i, conv);
+    const now = $(`#${conv}-turn-${i} .steps ol`);
+    if (now) now.scrollTop = tail ? now.scrollHeight : top;
+  };
   try {
     const r = await fetch('/api/ai/ask', { method: 'POST', signal: ctrl.signal, headers: { 'X-Mendel': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     if (!r.ok) { let m = r.statusText; try { m = (await r.json()).error || m; } catch {} if (r.status === 404) t.job = null; throw new Error(m); }
@@ -1641,9 +1652,21 @@ async function resumeAnswer(conv, i) {
   if (!t?.job || c.running || !aiAgreed(t.who.split(','), () => resumeAnswer(conv, i))) return;
   await streamAnswer(conv, t, { resume: t.job, provider: state.aiStatus?.provider, ...t.consents() });
 }
+// copy an answer as formatted text for notes, emails or documents, with its Markdown as the plain text
+function copyAnswer(conv, i) {
+  const a = state[conv]?.turns[i]?.answer, done = () => toast('Answer copied'), failed = () => toast('Could not copy the answer');
+  if (!a) return;
+  const html = md(a.replace(FIG_MARK, '')).replace(/\{\{figure (\d+)\}\}/g, 'Figure $1'), blob = (s, type) => new Blob([s], { type });
+  try {  // created and written in the click itself: Safari allows the clipboard only there
+    (window.ClipboardItem ? navigator.clipboard.write([new ClipboardItem({ 'text/html': blob(html, 'text/html'), 'text/plain': blob(a, 'text/plain') })])
+      : navigator.clipboard.writeText(a)).then(done, failed);
+  } catch { failed(); }
+}
 document.addEventListener('click', e => {
-  const b = e.target.closest('[data-resume]');
-  if (b) resumeAnswer(b.dataset.resume, +b.dataset.turn);
+  const b = e.target.closest('[data-resume], [data-stop], [data-copy]');
+  if (b?.dataset.stop) state[b.dataset.stop]?.running?.abort();
+  else if (b?.dataset.copy) copyAnswer(b.dataset.copy, +b.dataset.turn);
+  else if (b) resumeAnswer(b.dataset.resume, +b.dataset.turn);
 });
 
 function renderTurn(t, i, conv = 'ask') {
@@ -1662,17 +1685,20 @@ function renderTurn(t, i, conv = 'ask') {
     m.fallback ? 'answered by a fallback model after a refusal' : ''].filter(Boolean).join(' · ') : '';
   // sources: the answer's own links, Claude's search citations, and the pages and papers it read
   const linked = [...(t.answer || '').matchAll(/\[([^\]]+)\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\)/g)].filter(m => !/^\d+$/.test(m[1])).map(m => ({ title: m[1], url: m[2] }));
-  const refs = [...new Map([...linked, ...t.cites.values(), ...t.reads].map(x => [x.url, x])).values()];
-  const k = `data-conv="${conv}" data-turn="${i}"`;
+  const refs = [...new Map([...linked, ...t.cites.values(), ...t.reads].map(x => [x.url, x])).values()].filter(x => /^https?:\/\//i.test(x.url));
+  const k = `data-conv="${conv}" data-turn="${i}"`, running = t.status === 'running', copy = t.answer && !running;
+  // while it streams, the cursor sits at the end of the text: inside the last paragraph, item or code block
+  const caret = h => h.replace(/(?:<\/(?:p|li|ul|ol|h[34]|blockquote|code|pre)>)*$/, '<span class="caret" aria-hidden="true"></span>$&');
   return `<div class="card ask-turn" id="${conv}-turn-${i}">
     <div class="ask-q">${esc(t.q)}</div>
     ${t.mode === 'exploratory' ? `<p class="small">${badge('✦ Exploratory: hypotheses beyond the literature, tested on the genomes', 'warn')}</p>` : ''}
-    ${t.steps.length ? `<details class="steps" ${k} data-k="steps" ${open('steps', t.status === 'running')}><summary>${t.status === 'running' ? 'Working' : 'What the AI checked'} · ${tools} genome look-up${tools === 1 ? '' : 's'}${web ? ` · ${web} web step${web === 1 ? '' : 's'}` : ''}${t.status === 'running' && t.spent?.priced ? ` · ≈ $${t.spent.cost.toFixed(2)} so far` : ''}</summary><ol>${steps}</ol></details>`
-      : t.status === 'running' ? '<p class="muted"><span class="spin"></span> Thinking…</p>' : ''}
+    ${t.steps.length ? `<details class="steps" ${k} data-k="steps" ${open('steps', running)}><summary>${running ? '<span class="spin"></span> Working' : 'What the AI checked'} · ${tools} genome look-up${tools === 1 ? '' : 's'}${web ? ` · ${web} web step${web === 1 ? '' : 's'}` : ''}${running && t.spent?.priced ? ` · ≈ $${t.spent.cost.toFixed(2)} so far` : ''}</summary><ol>${steps}</ol></details>`
+      : running ? '<p class="muted"><span class="spin"></span> Thinking…</p>' : ''}
     ${t.draft ? `<details ${k} data-k="draft" ${open('draft', false)}><summary>Draft before the review</summary><div class="answer">${figureRefs(md(t.draft), conv, i)}</div></details>` : ''}
     ${t.added?.length ? `<p class="callout good small">Added to the planner: ${esc(t.added.join(', '))}</p>` : ''}
-    ${body ? `<div class="answer${t.answer ? '' : ' live'}">${placed.html}</div>` : ''}
+    ${body ? `<div class="answer">${t.answer ? placed.html : caret(placed.html)}</div>` : ''}
     ${rest.length ? `<div class="figs">${body ? `<h3>${placed.n ? 'More figures' : 'Figures'}</h3>` : ''}${rest.map(f => figureCard(f, `fig-${conv}-${i}-${f.n}`)).join('')}</div>` : ''}
+    ${running ? `<div class="row turn-foot"><button type="button" class="btn ghost small" data-stop="${conv}">Stop</button></div>` : ''}
     ${t.stop === 'max_tokens' ? '<div class="callout warn">The answer reached the length limit and may be cut off.</div>' : ''}
     ${t.stop === 'turn_limit' ? '<div class="callout warn">The AI used all its steps for this depth before finishing; the answer may be incomplete.</div>' : ''}
     ${t.error ? `<div class="callout ${t.status === 'refused' ? 'warn' : 'bad'}">${esc(t.error)}</div>` : ''}
@@ -1680,8 +1706,8 @@ function renderTurn(t, i, conv = 'ask') {
     ${t.job && (t.status === 'error' || t.status === 'stopped') ? `<div class="row resume"><button type="button" class="btn small" data-resume="${conv}" data-turn="${i}">Continue where it stopped</button>
       <span class="muted small">It keeps everything it found and checked so far, and the rest of its budget.</span></div>` : ''}
     ${t.unverified?.length ? `<div class="callout warn">${t.unverified.length === 1 ? 'This link was' : 'These links were'} not retrieved while writing the answer, so the AI may have cited ${t.unverified.length === 1 ? 'it' : 'them'} from memory. Check before relying on ${t.unverified.length === 1 ? 'it' : 'them'}: ${t.unverified.map(u => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(clip(u, 70))}</a>`).join(', ')}</div>` : ''}
-    ${refs.length ? `<details ${k} data-k="refs" ${open('refs', false)}><summary>Sources the AI cited or read (${refs.length})</summary><ol class="refs">${refs.filter(x => /^https?:\/\//i.test(x.url)).map(x => `<li><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title || x.url)}</a></li>`).join('')}</ol></details>` : ''}
-    ${cost ? `<p class="muted small">${esc(cost)}</p>` : ''}
+    ${refs.length ? `<details ${k} data-k="refs" ${open('refs', false)}><summary>Sources the AI cited or read (${refs.length})</summary><ol class="refs">${refs.map(x => `<li><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title || x.url)}</a></li>`).join('')}</ol></details>` : ''}
+    ${copy || cost ? `<div class="row turn-foot">${copy ? `<button type="button" class="btn ghost small" data-copy="${conv}" data-turn="${i}">Copy answer</button>` : ''}<span class="muted small">${esc(cost)}</span></div>` : ''}
     ${t.status === 'done' ? `<p class="footnote">${t.mode === 'exploratory' ? 'An exploratory answer: its hypotheses go beyond established science, and tests on one genome or one family have little power. Treat them as ideas to check, not findings. ' : ''}AI answers can be wrong. Check the evidence above, and confirm anything health-related with a clinician or genetic counsellor.</p>` : ''}
   </div>`;
 }

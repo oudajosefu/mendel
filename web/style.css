@@ -169,7 +169,10 @@ body.advanced span.adv { display: inline; }
 .ai-form { margin-top: 12px; }
 .ai-form input[type=text], .ai-form input[type=password] { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; }
 .ask-turn .ask-q { font-weight: 600; font-size: 16px; padding: 10px 14px; background: var(--accent-2); border-radius: 10px; margin-bottom: 10px; white-space: pre-wrap; }
-.steps ol { list-style: none; padding: 0; margin: 0; font-size: 13.5px; }
+.turn-foot { margin-top: 10px; }
+.steps summary .spin { margin-right: 2px; }
+/* a log, not the answer: hundreds of look-ups at Expert depth scroll in their own box */
+.steps ol { list-style: none; padding: 0; margin: 0; font-size: 13.5px; max-height: 280px; overflow: auto; overscroll-behavior: contain; }
 .steps li { display: flex; gap: 8px; padding: 3px 0; }
 .steps li .ico { width: 16px; flex: none; text-align: center; color: var(--accent); }
 .steps li.note { color: var(--muted); }
@@ -191,7 +194,7 @@ body.advanced span.adv { display: inline; }
 .answer code { background: var(--surface-2); padding: 1px 5px; border-radius: 5px; }
 .answer .scroll { margin: 8px 0 12px; max-height: none; }
 .answer sup a { font-size: 11px; padding: 0 2px; }
-.answer.live::after { content: '▍'; color: var(--accent); animation: blink 1s steps(2) infinite; }
+.caret::after { content: '▍'; color: var(--accent); animation: blink 1s steps(2) infinite; }
 .refs { font-size: 13px; padding-left: 22px; overflow-wrap: anywhere; }
 .ask-turn .resume { margin: 8px 0; }
 /* Ask AI: figures of the exploratory mode (charts from Mendel's tests or drawn by the AI) */
@@ -238,12 +241,12 @@ body.advanced span.adv { display: inline; }
 .pa-head h2 { margin: 0; font-size: 16px; flex: 1; }
 .pa-body { overflow: auto; padding: 12px 18px 16px; }
 .pa-body .footnote { margin-top: 14px; }
-.ai-panel .ask-turn { box-shadow: none; padding: 12px 14px; }
+.ai-panel .ask-turn { box-shadow: none; padding: 12px 14px; scroll-margin-top: 8px; }
 .ai-panel .ask-turn .ask-q { font-size: 14.5px; }
 @media (max-width: 600px) { .fab { right: 14px; bottom: 14px; } .ai-panel { right: 8px; left: 8px; bottom: 8px; width: auto; max-height: 86vh; } }
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes blink { 50% { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .spin, .answer.live::after { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .spin, .caret::after { animation: none; } }
 @media print {
   .top, nav.side, .btn, .pill-tabs, #ask-form, .steps, .fab, .ai-panel, .tpick, .t-slider, .t-x, .access, .tip { display: none !important; }
   .shell { display: block; }

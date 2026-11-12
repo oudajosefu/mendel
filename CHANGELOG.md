@@ -26,11 +26,18 @@ All notable changes to Mendel are recorded here. The format follows
   copies every stretch of its chromosomes came from), labelled as examples, not predictions. They appear only once
   you turn on its child simulator and confirm a notice about the two in-force US patents that claim generating
   "virtual progeny". It stays off by default; the choice is saved in `data/settings.json` and needs no restart.
+- **Copy answer** under each finished Ask AI answer, on the Ask page and in the couple planner's panel: it copies the
+  answer formatted, for notes, emails and documents, with its Markdown as the plain text.
 
 ### Changed
 
 - `MENDEL_SIMULATE=1` now turns on those example children instead of replacing the planner's exact numbers with
   Monte Carlo estimates: the planner's report, and Ask AI's couple tools, are always exact.
+- Ask AI reads as a conversation: the answers come first and the question box follows the latest one, a new question
+  scrolls into view, Stop sits in the answer being written, and the cursor stays at the end of the streaming text.
+  What the AI checked scrolls in a box of its own that follows the newest step, instead of pushing the answer down by
+  hundreds of lines at Thorough and Expert depth. A link that opens Ask AI with a question puts the cursor in the
+  question box. The couple planner's panel works the same way.
 
 ### Fixed
 
